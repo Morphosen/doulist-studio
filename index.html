@@ -1,0 +1,383 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>豆列工坊 · Doulist Studio</title>
+  <link rel="stylesheet" href="assets/fonts/fonts.css">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <!-- Shared local SVG ink-soak filter for calligraphic status stamps -->
+  <svg width="0" height="0" style="position:absolute;pointer-events:none" aria-hidden="true" focusable="false">
+    <defs>
+      <filter id="ink-soak" x="-4%" y="-12%" width="108%" height="124%">
+        <feGaussianBlur in="SourceGraphic" stdDeviation="0.45" result="soak"/>
+        <feMerge>
+          <feMergeNode in="soak" opacity="0.34"/>
+          <feMergeNode in="SourceGraphic"/>
+        </feMerge>
+      </filter>
+    </defs>
+  </svg>
+
+  <div class="skylight" aria-hidden="true"></div>
+
+  <div class="page-frame">
+    <!-- ==================== EDITORIAL MASTHEAD ==================== -->
+    <header class="masthead">
+      <div class="masthead-kicker">
+        <div class="kicker-utilities">
+          <button type="button" id="themeToggle" class="kicker-btn" title="切换暗室/画廊模式" aria-label="切换明暗主题">暗室</button>
+          <span class="u-sep" aria-hidden="true">/</span>
+          <button type="button" id="export" class="kicker-btn">导出报告</button>
+          <span class="u-sep" aria-hidden="true">/</span>
+          <button type="button" id="settingsToggle" class="kicker-btn" aria-expanded="false" aria-controls="settingsDrawer">设置</button>
+        </div>
+      </div>
+
+      <div class="masthead-main">
+        <div class="masthead-identity">
+          <div class="title-block">
+            <h1>豆列工坊 <em>Doulist Studio</em></h1>
+          </div>
+          <nav class="chapter-nav" role="tablist" aria-label="工作阶段">
+            <button type="button" id="tabImport" class="chapter-tab active" role="tab" aria-selected="true" aria-controls="stageImport" data-stage="import">
+              <span class="ch-roman">I.</span>
+              <span>导入</span>
+              <sup id="badgeImport" class="ch-sup" hidden>0</sup>
+            </button>
+            <button type="button" id="tabReview" class="chapter-tab" role="tab" aria-selected="false" aria-controls="stageReview" data-stage="review">
+              <span class="ch-roman">II.</span>
+              <span>校对</span>
+              <sup id="badgeReview" class="ch-sup" hidden>0</sup>
+            </button>
+            <button type="button" id="tabExecute" class="chapter-tab" role="tab" aria-selected="false" aria-controls="stageExecute" data-stage="execute">
+              <span class="ch-roman">III.</span>
+              <span>执行</span>
+              <sup id="badgeExecute" class="ch-sup" hidden>0</sup>
+            </button>
+          </nav>
+        </div>
+
+        <div class="masthead-right">
+          <div class="target-slot">
+            <label class="sr-only" for="target">目标豆列 URL 或数字 ID</label>
+            <div class="leaf-field target-field">
+              <span class="field-tag">TARGET</span>
+              <input id="target" class="leaf-field-input mono" placeholder="豆列 URL 或数字 ID" autocomplete="off">
+            </div>
+            <button type="button" id="diagnose" class="rule-btn">检查</button>
+            <a class="quiet-link" href="https://www.douban.com/doulist/new" target="_blank" rel="noopener noreferrer">新建 ↗</a>
+          </div>
+          <div class="hero-folio" aria-hidden="true">
+            <span class="folio-label">FOLIO</span>
+            <b id="heroCounter">00</b>
+          </div>
+        </div>
+      </div>
+
+      <div class="masthead-rule" aria-hidden="true"></div>
+
+      <!-- Single Open Instrument Strip -->
+      <div class="instrument-strip" aria-label="运行状态与控制">
+        <div class="instrument-status">
+          <span id="statusDot" class="lamp-dot" aria-hidden="true"></span>
+          <p id="status" role="status" aria-live="polite">正在初始化本地数据库</p>
+          <span id="accountPill" class="account-readout" hidden></span>
+        </div>
+        <div class="instrument-right">
+          <div id="stats" class="metrics-strip" aria-label="进度摘要"></div>
+          <div class="instrument-keys">
+            <button type="button" id="pause" class="rule-btn">暂停</button>
+            <button type="button" id="reveal" class="rule-btn">查看豆瓣页</button>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <main class="desk">
+      <!-- ==================== CHAPTER I: IMPORT (PROOF SHEET) ==================== -->
+      <section id="stageImport" class="stage-panel active" role="tabpanel" aria-labelledby="tabImport">
+        <div class="import-layout">
+          <article class="proof-sheet">
+            <span class="crop tl" aria-hidden="true"></span>
+            <span class="crop tr" aria-hidden="true"></span>
+            <span class="crop bl" aria-hidden="true"></span>
+            <span class="crop br" aria-hidden="true"></span>
+
+            <div class="sheet-head">
+              <div>
+                <p class="eyebrow">SHEET I · MANUSCRIPT INPUT</p>
+                <h2>导入榜单稿件</h2>
+              </div>
+              <label class="rule-btn file-trigger" for="file">
+                <span>导入文件</span>
+                <input id="file" type="file" accept=".txt,.csv,.tsv,text/plain,text/csv">
+              </label>
+            </div>
+            <p class="sheet-dek">粘贴编号文本、Markdown 列表或拖入 TXT / CSV / TSV。</p>
+
+            <div id="dropZone" class="manuscript-wrap">
+              <label class="sr-only" for="text">榜单文本</label>
+              <textarea id="text" class="leaf-textarea" rows="12" placeholder="1. Cindy Lee — Diamond Jubilee (2024)&#10;2. Charli XCX — BRAT (2024)&#10;3. Jessica Pratt — Here in the Pitch (2024)"></textarea>
+            </div>
+
+            <details class="hairline-disclosure">
+              <summary>解析格式与字段顺序</summary>
+              <div class="disclosure-grid">
+                <label class="field-group">
+                  <span>INPUT FORMAT</span>
+                  <select id="format" class="leaf-select">
+                    <option value="auto">自动检测</option>
+                    <option value="csv">CSV / TSV（自动识别表头）</option>
+                    <option value="csv-header">CSV / TSV（有表头）</option>
+                    <option value="csv-positional">CSV / TSV（无表头）</option>
+                    <option value="text">逐行文本</option>
+                  </select>
+                </label>
+                <label class="field-group">
+                  <span>COLUMN ORDER</span>
+                  <select id="order" class="leaf-select">
+                    <option value="artist-first">艺人优先（Artist — Album）</option>
+                    <option value="title-first">专辑优先（Album — Artist）</option>
+                  </select>
+                </label>
+              </div>
+            </details>
+
+            <div class="sheet-footer">
+              <div class="sheet-primary-actions">
+                <button type="button" id="parse" class="ink-btn">解析榜单</button>
+                <button type="button" id="autoSearch" class="rule-btn">解析并搜索匹配</button>
+                <button type="button" id="goToReview" class="quiet-btn" hidden>前往 II. 校对 →</button>
+              </div>
+            </div>
+
+            <div id="parseSummary" class="parse-summary" hidden></div>
+          </article>
+        </div>
+      </section>
+
+      <!-- ==================== CHAPTER II: REVIEW (CATALOGUE + SPECIMEN DOSSIER) ==================== -->
+      <section id="stageReview" class="stage-panel" role="tabpanel" aria-labelledby="tabReview" hidden>
+        <div class="review-bar">
+          <div class="filter-strip">
+            <div id="filterTabs" class="filter-links" role="group" aria-label="审核筛选">
+              <button type="button" class="filter-link active" data-filter="all">全部</button>
+              <button type="button" class="filter-link" data-filter="review">待确认</button>
+              <button type="button" class="filter-link" data-filter="ready">已选择</button>
+              <button type="button" class="filter-link" data-filter="unmatched">未匹配 / 异常</button>
+            </div>
+            <label class="sr-only" for="reviewFilter">审核筛选</label>
+            <select id="reviewFilter" class="sr-only" tabindex="-1">
+              <option value="all">全部</option>
+              <option value="review">待确认</option>
+              <option value="ready">已选择</option>
+              <option value="unmatched">未匹配/异常</option>
+            </select>
+            <span class="kbd-hint"><kbd>↑</kbd><kbd>↓</kbd> 浏览条目</span>
+          </div>
+
+          <div class="review-actions">
+            <button type="button" id="search" class="rule-btn">搜索待处理</button>
+            <button type="button" id="retrySearch" class="quiet-btn">重试失败项</button>
+            <button type="button" id="acceptBest" class="rule-btn">采纳高分首位</button>
+            <button type="button" id="plan" class="ink-btn">冻结计划 · 进入执行</button>
+          </div>
+        </div>
+
+        <div id="reviewLockBanner" class="lock-banner" hidden></div>
+
+        <div class="catalogue-split">
+          <!-- Left: Open Architectural Catalogue Ledger (no card box) -->
+          <div class="catalogue-index">
+            <div class="index-col-head">
+              <span class="col-no">NO.</span>
+              <span class="col-entry">ENTRY · MATCHED RECORD</span>
+              <span class="col-ev">EVIDENCE</span>
+              <div id="rowPaging" class="paging-bar"></div>
+            </div>
+            <div id="rows" class="row-list" role="listbox" aria-label="榜单审核列表"></div>
+          </div>
+
+          <!-- Right: Specimen Dossier Plate -->
+          <aside id="inspector" class="specimen-dossier" aria-label="候选档案铭牌"></aside>
+        </div>
+      </section>
+
+      <!-- ==================== CHAPTER III: EXECUTE (PRESS CONSOLE + RULED LEDGER) ==================== -->
+      <section id="stageExecute" class="stage-panel" role="tabpanel" aria-labelledby="tabExecute" hidden>
+        <div class="execute-split">
+          <div class="execute-left">
+            <!-- Preflight Console Plate -->
+            <section class="console-plate">
+              <div class="console-head">
+                <div>
+                  <p class="eyebrow">PRESS CONSOLE · PREFLIGHT &amp; CONTROL</p>
+                  <h2>执行预检与写入控制</h2>
+                </div>
+                <div class="console-head-actions">
+                  <button type="button" id="verify" class="rule-btn">核验队列</button>
+                  <button type="button" id="exportCsv" class="quiet-btn">导出 CSV</button>
+                </div>
+              </div>
+
+              <div class="preflight-row">
+                <label class="field-group">
+                  <span>POLICY · 写入策略</span>
+                  <select id="policy" class="leaf-select">
+                    <option value="ranked">严格排名（默认；目标须为空豆列）</option>
+                    <option value="collection">普通收藏（可追加，不保顺序）</option>
+                  </select>
+                </label>
+                <label class="field-group">
+                  <span>CHRONOLOGY · 视图方向（不改变原始排名）</span>
+                  <select id="displayOrder" class="leaf-select">
+                    <option value="newest">最新优先（倒序写入，推荐）</option>
+                    <option value="oldest">最早优先（正序写入）</option>
+                  </select>
+                </label>
+                <label class="field-group span-all">
+                  <span>DOUBAN COMMENT · 写入豆瓣评语格式</span>
+                  <select id="commentStyle" class="leaf-select">
+                    <option value="rank">仅写排名（默认，如 #1 · 有备注时附在后方）</option>
+                    <option value="full">排名 + 艺人/专辑（如 #1 | Artist — Album）</option>
+                    <option value="note-only">仅写附加备注（无备注则留空，不自动加排名）</option>
+                  </select>
+                </label>
+              </div>
+
+              <fieldset id="silentPanel" class="silent-box" aria-labelledby="silentHeading">
+                <div class="silent-stack">
+                  <h3 id="silentHeading" class="silent-heading">静默写入确认</h3>
+                  <div class="silent-account-row">
+                    <label class="field-group grow">
+                      <span>豆瓣账号 ID</span>
+                      <input id="silentAccount" class="leaf-input mono" autocomplete="off" placeholder="个人主页 /people/ 后的标识">
+                    </label>
+                    <button type="button" id="detectAccount" class="rule-btn">识别账号</button>
+                  </div>
+                  <label class="check-row">
+                    <input id="silentConfirmed" type="checkbox">
+                    <span>我已在当前豆瓣账号手动关闭“向豆列添加内容时发动态”开关（人工确认，非程序核实）</span>
+                  </label>
+
+                  <div class="silent-scope-row">
+                    <label class="field-group">
+                      <span>EXECUTION SCOPE</span>
+                      <select id="silentMode" class="leaf-select">
+                        <option value="pilot">单条试运行（默认，写 1 条后暂停核对）</option>
+                        <option value="batch">继续批量写完</option>
+                      </select>
+                    </label>
+                    <label class="check-row">
+                      <input id="silentTested" type="checkbox">
+                      <span>批量写入前，已确认单条试写无异常动态</span>
+                    </label>
+                  </div>
+
+                  <details class="hairline-disclosure compact">
+                    <summary id="silentInfo">隐私开关路径说明</summary>
+                    <p class="micro-note">豆瓣 App：我的 → 设置 → 隐私设置 → 关闭“允许向豆列添加内容时发动态”。单条试运行完成后请打开账户主页核对。</p>
+                  </details>
+                </div>
+              </fieldset>
+
+              <div class="console-cta">
+                <div class="console-cta-keys">
+                  <button type="button" id="run" class="ink-btn">执行 / 恢复任务</button>
+                  <button type="button" id="autoRun" class="rule-btn">一键建计划并写入</button>
+                </div>
+              </div>
+            </section>
+
+            <!-- Live Execution Track (open hairline ledger) -->
+            <section class="queue-section">
+              <div class="index-col-head">
+                <span class="col-no">QUEUE</span>
+                <div id="queueProgress" class="queue-progress-wrap"></div>
+                <div id="queuePaging" class="paging-bar"></div>
+              </div>
+              <div id="queue" class="queue-list"></div>
+            </section>
+          </div>
+
+          <!-- Right: Ruled Archival Verification Ledger & Repair Plate -->
+          <aside class="execute-right">
+            <section id="auditLedger" class="ruled-ledger" aria-label="独立核验簿"></section>
+            <section id="repairPanel" class="repair-plate" aria-label="计划管理与顺序修复"></section>
+          </aside>
+        </div>
+      </section>
+    </main>
+
+    <footer class="colophon-foot">
+      <span>DOULIST STUDIO · LOCAL-FIRST · ZERO EXTERNAL SERVERS</span>
+      <span>MIT LICENSE · <a href="docs/index.html" target="_blank" rel="noopener noreferrer">DOCUMENTATION ↗</a></span>
+    </footer>
+  </div>
+
+  <!-- ==================== SETTINGS SLIDE-OVER DRAWER ==================== -->
+  <div id="settingsBackdrop" class="drawer-backdrop" hidden></div>
+  <aside id="settingsDrawer" class="settings-drawer" role="dialog" aria-modal="true" aria-labelledby="settingsTitle" hidden>
+    <div class="drawer-head">
+      <div>
+        <p class="eyebrow">PREFERENCES &amp; MAINTENANCE</p>
+        <h2 id="settingsTitle">工作台设置</h2>
+      </div>
+      <button type="button" id="settingsClose" class="quiet-btn" aria-label="关闭设置">✕</button>
+    </div>
+    <div class="drawer-body">
+      <section class="drawer-group">
+        <h3>EXECUTION &amp; HISTORY</h3>
+        <label class="check-row">
+          <input id="historicalPreview" type="checkbox" checked>
+          <span>重复榜单优先本机历史快照预览（写前仍核对真实详情）</span>
+        </label>
+        <label class="check-row">
+          <input id="fastMode" type="checkbox">
+          <span>实验性快速写入（独占豆列，每 25 条刷新完整快照）</span>
+        </label>
+      </section>
+
+      <section class="drawer-group">
+        <h3>ARTIST ALIASES (JSON)</h3>
+        <label class="sr-only" for="aliases">艺术家别名 JSON</label>
+        <textarea id="aliases" class="leaf-textarea mono" rows="4" placeholder='{"Ryuichi Sakamoto":["坂本龙一"]}'></textarea>
+        <button type="button" id="saveAliases" class="rule-btn">保存别名并重算评分</button>
+      </section>
+
+      <section class="drawer-group">
+        <h3>LOCAL DATABASE &amp; KNOWLEDGE</h3>
+        <div class="drawer-actions">
+          <button type="button" id="exportLocal" class="rule-btn">导出本地数据库备份</button>
+          <label class="rule-btn file-inline" for="importKnowledge">
+            <span>合并历史链接</span>
+            <input id="importKnowledge" type="file" accept=".json,application/json">
+          </label>
+        </div>
+      </section>
+
+      <section class="drawer-group">
+        <h3>CACHE &amp; RESET</h3>
+        <div class="drawer-actions-col">
+          <button type="button" id="cache" class="rule-btn">清除搜索缓存与历史链接</button>
+          <button type="button" id="resetKeepCache" class="rule-btn">清除当前任务（保留缓存）</button>
+          <button type="button" id="reset" class="danger-btn">重置整个工作区</button>
+        </div>
+      </section>
+
+      <section class="drawer-group drawer-foot">
+        <h3>使用说明</h3>
+        <p class="micro-note">榜单解析在本机完成。匹配分用于排列候选，确认时请核对发行信息。</p>
+        <p class="micro-note">工具不会读取、修改或删除个人动态。写入前保存操作记录，提交结果不确定时需先核验。</p>
+        <p class="micro-note">滚动 24 小时限额 200 次 · 北京时间 23:55–00:15 静默窗口 · 仅本机 IndexedDB 持久化。</p>
+        <a class="quiet-link" href="docs/index.html" target="_blank" rel="noopener noreferrer">阅读完整技术说明 ↗</a>
+      </section>
+    </div>
+  </aside>
+
+  <script type="module" src="src/app.js"></script>
+</body>
+</html>

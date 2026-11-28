@@ -1,0 +1,22 @@
+{
+  "manifest_version": 3,
+  "name": "豆列工坊 · Doulist Studio",
+  "version": "0.1.8",
+  "description": "本地音乐榜单匹配、审核与可恢复豆列导入",
+  "permissions": [
+    "storage",
+    "scripting"
+  ],
+  "host_permissions": [
+    "https://music.douban.com/*",
+    "https://search.douban.com/*",
+    "https://www.douban.com/*"
+  ],
+  "action": {
+    "default_title": "打开豆列工坊"
+  },
+  "background": {
+    "service_worker": "worker.js"
+  },
+  "minimum_chrome_version": "120"
+}

@@ -1,0 +1,633 @@
+[
+  {
+    "rank": "1",
+    "artist": "Cindy Lee",
+    "title": "Diamond Jubilee",
+    "expected": "36833435",
+    "candidates": [
+      {
+        "id": "34964376",
+        "url": "https://music.douban.com/subject/34964376/",
+        "artist": "Cindy Lee",
+        "title": "What's Tonight To Eternity",
+        "year": "2020",
+        "edition": "专辑 / CD",
+        "source": "public-fixture"
+      },
+      {
+        "id": "36792214",
+        "url": "https://music.douban.com/subject/36792214/",
+        "artist": "Charli XCX",
+        "title": "Brat",
+        "year": "2024",
+        "edition": "专辑 / 数字(Digital)",
+        "source": "public-fixture"
+      },
+      {
+        "id": "36868523",
+        "url": "https://music.douban.com/subject/36868523/",
+        "artist": "Bladee",
+        "title": "Cold Visions",
+        "year": "2024",
+        "edition": "专辑 / 数字(Digital)",
+        "source": "public-fixture"
+      },
+      {
+        "id": "36833435",
+        "url": "https://music.douban.com/subject/36833435/",
+        "artist": "Cindy Lee",
+        "title": "Diamond Jubilee",
+        "year": "2024",
+        "edition": "专辑 / CD",
+        "source": "public-fixture"
+      }
+    ]
+  },
+  {
+    "rank": "2",
+    "artist": "Charli xcx",
+    "title": "BRAT",
+    "expected": "36792214",
+    "candidates": [
+      {
+        "id": "37039475",
+        "url": "https://music.douban.com/subject/37039475/",
+        "artist": "Charli XCX",
+        "title": "Brat and it's completely different but also still brat",
+        "year": "2024",
+        "edition": "专辑 / 数字(Digital)",
+        "source": "public-fixture"
+      },
+      {
+        "id": "36775064",
+        "url": "https://music.douban.com/subject/36775064/",
+        "artist": "Jessica Pratt",
+        "title": "Here In The Pitch",
+        "year": "2024",
+        "edition": "专辑 / CD",
+        "source": "public-fixture"
+      },
+      {
+        "id": "36693790",
+        "url": "https://music.douban.com/subject/36693790/",
+        "artist": "Astrid Sonne",
+        "title": "Great Doubt",
+        "year": "2024",
+        "edition": "专辑 / CD",
+        "source": "public-fixture"
+      },
+      {
+        "id": "36792214",
+        "url": "https://music.douban.com/subject/36792214/",
+        "artist": "Charli XCX",
+        "title": "Brat",
+        "year": "2024",
+        "edition": "专辑 / 数字(Digital)",
+        "source": "public-fixture"
+      }
+    ]
+  },
+  {
+    "rank": "3",
+    "artist": "Jessica Pratt",
+    "title": "Here in the Pitch",
+    "expected": "36775064",
+    "candidates": [
+      {
+        "id": "20397574",
+        "url": "https://music.douban.com/subject/20397574/",
+        "artist": "Jessica Pratt",
+        "title": "Jessica Pratt",
+        "year": "2012",
+        "edition": "专辑 / CD",
+        "source": "public-fixture"
+      },
+      {
+        "id": "36943742",
+        "url": "https://music.douban.com/subject/36943742/",
+        "artist": "MJ Lenderman",
+        "title": "Manning Fireworks",
+        "year": "2024",
+        "edition": "专辑 / CD",
+        "source": "public-fixture"
+      },
+      {
+        "id": "36733981",
+        "url": "https://music.douban.com/subject/36733981/",
+        "artist": "Kim Gordon",
+        "title": "The Collective",
+        "year": "2024",
+        "edition": "专辑 / CD",
+        "source": "public-fixture"
+      },
+      {
+        "id": "36775064",
+        "url": "https://music.douban.com/subject/36775064/",
+        "artist": "Jessica Pratt",
+        "title": "Here In The Pitch",
+        "year": "2024",
+        "edition": "专辑 / CD",
+        "source": "public-fixture"
+      }
+    ]
+  },
+  {
+    "rank": "4",
+    "artist": "MJ Lenderman",
+    "title": "Manning Fireworks",
+    "expected": "36943742",
+    "candidates": [
+      {
+        "id": "36970232",
+        "url": "https://music.douban.com/subject/36970232/",
+        "artist": "Nala Sinephro",
+        "title": "Endlessness",
+        "year": "2024",
+        "edition": "专辑 / 黑胶",
+        "source": "public-fixture"
+      },
+      {
+        "id": "36670982",
+        "url": "https://music.douban.com/subject/36670982/",
+        "artist": "Mannequin Pussy",
+        "title": "I Got Heaven",
+        "year": "2024",
+        "edition": "专辑 / CD",
+        "source": "public-fixture"
+      },
+      {
+        "id": "36943742",
+        "url": "https://music.douban.com/subject/36943742/",
+        "artist": "MJ Lenderman",
+        "title": "Manning Fireworks",
+        "year": "2024",
+        "edition": "专辑 / CD",
+        "source": "public-fixture"
+      }
+    ]
+  },
+  {
+    "rank": "5",
+    "artist": "Nala Sinephro",
+    "title": "Endlessness",
+    "expected": "36970232",
+    "candidates": [
+      {
+        "id": "36724030",
+        "url": "https://music.douban.com/subject/36724030/",
+        "artist": "Waxahatchee",
+        "title": "Tigers Blood",
+        "year": "2024",
+        "edition": "专辑 / CD",
+        "source": "public-fixture"
+      },
+      {
+        "id": "36931191",
+        "url": "https://music.douban.com/subject/36931191/",
+        "artist": "skaiwater",
+        "title": "#gigi",
+        "year": "2024",
+        "edition": "专辑 / 数字(Digital)",
+        "source": "public-fixture"
+      },
+      {
+        "id": "36970232",
+        "url": "https://music.douban.com/subject/36970232/",
+        "artist": "Nala Sinephro",
+        "title": "Endlessness",
+        "year": "2024",
+        "edition": "专辑 / 黑胶",
+        "source": "public-fixture"
+      }
+    ]
+  },
+  {
+    "rank": "6",
+    "artist": "Waxahatchee",
+    "title": "Tigers Blood",
+    "expected": "36724030",
+    "candidates": [
+      {
+        "id": "37025689",
+        "url": "https://music.douban.com/subject/37025689/",
+        "artist": "Mount Eerie",
+        "title": "Night Palace",
+        "year": "2024",
+        "edition": "专辑 / 黑胶",
+        "source": "public-fixture"
+      },
+      {
+        "id": "36927011",
+        "url": "https://music.douban.com/subject/36927011/",
+        "artist": "Nilüfer Yanya",
+        "title": "My Method Actor",
+        "year": "2024",
+        "edition": "专辑 / 黑胶",
+        "source": "public-fixture"
+      },
+      {
+        "id": "36724030",
+        "url": "https://music.douban.com/subject/36724030/",
+        "artist": "Waxahatchee",
+        "title": "Tigers Blood",
+        "year": "2024",
+        "edition": "专辑 / CD",
+        "source": "public-fixture"
+      }
+    ]
+  },
+  {
+    "rank": "7",
+    "artist": "Mount Eerie",
+    "title": "Night Palace",
+    "expected": "37025689",
+    "candidates": [
+      {
+        "id": "36868523",
+        "url": "https://music.douban.com/subject/36868523/",
+        "artist": "Bladee",
+        "title": "Cold Visions",
+        "year": "2024",
+        "edition": "专辑 / 数字(Digital)",
+        "source": "public-fixture"
+      },
+      {
+        "id": "36643219",
+        "url": "https://music.douban.com/subject/36643219/",
+        "artist": "Rafael Toral",
+        "title": "Spectral Evolution",
+        "year": "2024",
+        "edition": "专辑 / CD",
+        "source": "public-fixture"
+      },
+      {
+        "id": "37025689",
+        "url": "https://music.douban.com/subject/37025689/",
+        "artist": "Mount Eerie",
+        "title": "Night Palace",
+        "year": "2024",
+        "edition": "专辑 / 黑胶",
+        "source": "public-fixture"
+      }
+    ]
+  },
+  {
+    "rank": "8",
+    "artist": "Bladee",
+    "title": "Cold Visions",
+    "expected": "36868523",
+    "candidates": [
+      {
+        "id": "36693790",
+        "url": "https://music.douban.com/subject/36693790/",
+        "artist": "Astrid Sonne",
+        "title": "Great Doubt",
+        "year": "2024",
+        "edition": "专辑 / CD",
+        "source": "public-fixture"
+      },
+      {
+        "id": "36775103",
+        "url": "https://music.douban.com/subject/36775103/",
+        "artist": "Still House Plants",
+        "title": "If I don​’​t make it, I love u",
+        "year": "2024",
+        "edition": "专辑 / 黑胶",
+        "source": "public-fixture"
+      },
+      {
+        "id": "36868523",
+        "url": "https://music.douban.com/subject/36868523/",
+        "artist": "Bladee",
+        "title": "Cold Visions",
+        "year": "2024",
+        "edition": "专辑 / 数字(Digital)",
+        "source": "public-fixture"
+      }
+    ]
+  },
+  {
+    "rank": "9",
+    "artist": "Astrid Sonne",
+    "title": "Great Doubt",
+    "expected": "36693790",
+    "candidates": [
+      {
+        "id": "36733981",
+        "url": "https://music.douban.com/subject/36733981/",
+        "artist": "Kim Gordon",
+        "title": "The Collective",
+        "year": "2024",
+        "edition": "专辑 / CD",
+        "source": "public-fixture"
+      },
+      {
+        "id": "36994305",
+        "url": "https://music.douban.com/subject/36994305/",
+        "artist": "Doris",
+        "title": "Ultimate Love Songs Collection",
+        "year": "2024",
+        "edition": "专辑 / 数字(Digital)",
+        "source": "public-fixture"
+      },
+      {
+        "id": "36693790",
+        "url": "https://music.douban.com/subject/36693790/",
+        "artist": "Astrid Sonne",
+        "title": "Great Doubt",
+        "year": "2024",
+        "edition": "专辑 / CD",
+        "source": "public-fixture"
+      }
+    ]
+  },
+  {
+    "rank": "10",
+    "artist": "Kim Gordon",
+    "title": "The Collective",
+    "expected": "36733981",
+    "candidates": [
+      {
+        "id": "38200066",
+        "url": "https://music.douban.com/subject/38200066/",
+        "artist": "Kim Gordon",
+        "title": "PLAY ME",
+        "year": "2026",
+        "edition": "专辑 / 黑胶",
+        "source": "public-fixture"
+      },
+      {
+        "id": "36670982",
+        "url": "https://music.douban.com/subject/36670982/",
+        "artist": "Mannequin Pussy",
+        "title": "I Got Heaven",
+        "year": "2024",
+        "edition": "专辑 / CD",
+        "source": "public-fixture"
+      },
+      {
+        "id": "36907768",
+        "url": "https://music.douban.com/subject/36907768/",
+        "artist": "Arooj Aftab",
+        "title": "Night Reign",
+        "year": "2024",
+        "edition": "专辑 / CD",
+        "source": "public-fixture"
+      },
+      {
+        "id": "36733981",
+        "url": "https://music.douban.com/subject/36733981/",
+        "artist": "Kim Gordon",
+        "title": "The Collective",
+        "year": "2024",
+        "edition": "专辑 / CD",
+        "source": "public-fixture"
+      }
+    ]
+  },
+  {
+    "rank": "11",
+    "artist": "Mannequin Pussy",
+    "title": "I Got Heaven",
+    "expected": "36670982",
+    "candidates": [
+      {
+        "id": "36931191",
+        "url": "https://music.douban.com/subject/36931191/",
+        "artist": "skaiwater",
+        "title": "#gigi",
+        "year": "2024",
+        "edition": "专辑 / 数字(Digital)",
+        "source": "public-fixture"
+      },
+      {
+        "id": "36833435",
+        "url": "https://music.douban.com/subject/36833435/",
+        "artist": "Cindy Lee",
+        "title": "Diamond Jubilee",
+        "year": "2024",
+        "edition": "专辑 / CD",
+        "source": "public-fixture"
+      },
+      {
+        "id": "36670982",
+        "url": "https://music.douban.com/subject/36670982/",
+        "artist": "Mannequin Pussy",
+        "title": "I Got Heaven",
+        "year": "2024",
+        "edition": "专辑 / CD",
+        "source": "public-fixture"
+      }
+    ]
+  },
+  {
+    "rank": "12",
+    "artist": "skaiwater",
+    "title": "#gigi",
+    "expected": "36931191",
+    "candidates": [
+      {
+        "id": "36927011",
+        "url": "https://music.douban.com/subject/36927011/",
+        "artist": "Nilüfer Yanya",
+        "title": "My Method Actor",
+        "year": "2024",
+        "edition": "专辑 / 黑胶",
+        "source": "public-fixture"
+      },
+      {
+        "id": "36792214",
+        "url": "https://music.douban.com/subject/36792214/",
+        "artist": "Charli XCX",
+        "title": "Brat",
+        "year": "2024",
+        "edition": "专辑 / 数字(Digital)",
+        "source": "public-fixture"
+      },
+      {
+        "id": "36931191",
+        "url": "https://music.douban.com/subject/36931191/",
+        "artist": "skaiwater",
+        "title": "#gigi",
+        "year": "2024",
+        "edition": "专辑 / 数字(Digital)",
+        "source": "public-fixture"
+      }
+    ]
+  },
+  {
+    "rank": "13",
+    "artist": "Nilüfer Yanya",
+    "title": "My Method Actor",
+    "expected": "36927011",
+    "candidates": [
+      {
+        "id": "36643219",
+        "url": "https://music.douban.com/subject/36643219/",
+        "artist": "Rafael Toral",
+        "title": "Spectral Evolution",
+        "year": "2024",
+        "edition": "专辑 / CD",
+        "source": "public-fixture"
+      },
+      {
+        "id": "36775064",
+        "url": "https://music.douban.com/subject/36775064/",
+        "artist": "Jessica Pratt",
+        "title": "Here In The Pitch",
+        "year": "2024",
+        "edition": "专辑 / CD",
+        "source": "public-fixture"
+      },
+      {
+        "id": "36927011",
+        "url": "https://music.douban.com/subject/36927011/",
+        "artist": "Nilüfer Yanya",
+        "title": "My Method Actor",
+        "year": "2024",
+        "edition": "专辑 / 黑胶",
+        "source": "public-fixture"
+      }
+    ]
+  },
+  {
+    "rank": "14",
+    "artist": "Rafael Toral",
+    "title": "Spectral Evolution",
+    "expected": "36643219",
+    "candidates": [
+      {
+        "id": "36775103",
+        "url": "https://music.douban.com/subject/36775103/",
+        "artist": "Still House Plants",
+        "title": "If I don​’​t make it, I love u",
+        "year": "2024",
+        "edition": "专辑 / 黑胶",
+        "source": "public-fixture"
+      },
+      {
+        "id": "36943742",
+        "url": "https://music.douban.com/subject/36943742/",
+        "artist": "MJ Lenderman",
+        "title": "Manning Fireworks",
+        "year": "2024",
+        "edition": "专辑 / CD",
+        "source": "public-fixture"
+      },
+      {
+        "id": "36643219",
+        "url": "https://music.douban.com/subject/36643219/",
+        "artist": "Rafael Toral",
+        "title": "Spectral Evolution",
+        "year": "2024",
+        "edition": "专辑 / CD",
+        "source": "public-fixture"
+      }
+    ]
+  },
+  {
+    "rank": "15",
+    "artist": "Still House Plants",
+    "title": "If I don’t make it, I love u",
+    "expected": "36775103",
+    "candidates": [
+      {
+        "id": "36994305",
+        "url": "https://music.douban.com/subject/36994305/",
+        "artist": "Doris",
+        "title": "Ultimate Love Songs Collection",
+        "year": "2024",
+        "edition": "专辑 / 数字(Digital)",
+        "source": "public-fixture"
+      },
+      {
+        "id": "36970232",
+        "url": "https://music.douban.com/subject/36970232/",
+        "artist": "Nala Sinephro",
+        "title": "Endlessness",
+        "year": "2024",
+        "edition": "专辑 / 黑胶",
+        "source": "public-fixture"
+      },
+      {
+        "id": "36775103",
+        "url": "https://music.douban.com/subject/36775103/",
+        "artist": "Still House Plants",
+        "title": "If I don​’​t make it, I love u",
+        "year": "2024",
+        "edition": "专辑 / 黑胶",
+        "source": "public-fixture"
+      }
+    ]
+  },
+  {
+    "rank": "16",
+    "artist": "DORIS",
+    "title": "Ultimate Love Songs Collection",
+    "expected": "36994305",
+    "candidates": [
+      {
+        "id": "36907768",
+        "url": "https://music.douban.com/subject/36907768/",
+        "artist": "Arooj Aftab",
+        "title": "Night Reign",
+        "year": "2024",
+        "edition": "专辑 / CD",
+        "source": "public-fixture"
+      },
+      {
+        "id": "36724030",
+        "url": "https://music.douban.com/subject/36724030/",
+        "artist": "Waxahatchee",
+        "title": "Tigers Blood",
+        "year": "2024",
+        "edition": "专辑 / CD",
+        "source": "public-fixture"
+      },
+      {
+        "id": "36994305",
+        "url": "https://music.douban.com/subject/36994305/",
+        "artist": "Doris",
+        "title": "Ultimate Love Songs Collection",
+        "year": "2024",
+        "edition": "专辑 / 数字(Digital)",
+        "source": "public-fixture"
+      }
+    ]
+  },
+  {
+    "rank": "17",
+    "artist": "Arooj Aftab",
+    "title": "Night Reign",
+    "expected": "36907768",
+    "candidates": [
+      {
+        "id": "36833435",
+        "url": "https://music.douban.com/subject/36833435/",
+        "artist": "Cindy Lee",
+        "title": "Diamond Jubilee",
+        "year": "2024",
+        "edition": "专辑 / CD",
+        "source": "public-fixture"
+      },
+      {
+        "id": "37025689",
+        "url": "https://music.douban.com/subject/37025689/",
+        "artist": "Mount Eerie",
+        "title": "Night Palace",
+        "year": "2024",
+        "edition": "专辑 / 黑胶",
+        "source": "public-fixture"
+      },
+      {
+        "id": "36907768",
+        "url": "https://music.douban.com/subject/36907768/",
+        "artist": "Arooj Aftab",
+        "title": "Night Reign",
+        "year": "2024",
+        "edition": "专辑 / CD",
+        "source": "public-fixture"
+      }
+    ]
+  }
+]

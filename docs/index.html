@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>技术说明与使用文档 · 豆列工坊 Doulist Studio</title>
+  <link rel="stylesheet" href="../assets/fonts/fonts.css">
+  <style>
+    :root {
+      --bg: #ECECE7;
+      --paper: #F5F5F1;
+      --ink: #141413;
+      --ink-2: #52524D;
+      --muted: #72726B;
+      --rule: rgba(20, 20, 19, 0.14);
+      --rule-strong: #141413;
+      --trough: #E3E3DD;
+      --font-sans: "Plus Jakarta Sans", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+      --font-serif: "Lora", "Songti SC", "Noto Serif SC", Georgia, serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0D0F12;
+        --paper: #15181D;
+        --ink: #ECECE7;
+        --ink-2: #AEB3BC;
+        --muted: #7C828D;
+        --rule: rgba(236, 236, 231, 0.14);
+        --rule-strong: #ECECE7;
+        --trough: #1B1F26;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 40px 24px 72px;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: var(--font-sans);
+      font-size: 14.5px;
+      line-height: 1.72;
+      -webkit-font-smoothing: antialiased;
+    }
+    .doc-frame {
+      max-width: 820px;
+      margin: 0 auto;
+      background: var(--paper);
+      border: 1px solid var(--rule);
+      border-radius: 2px;
+      padding: 36px 42px;
+    }
+    .doc-head {
+      padding-bottom: 18px;
+      border-bottom: 1.5px solid var(--rule-strong);
+      margin-bottom: 24px;
+    }
+    .eyebrow {
+      margin: 0 0 6px;
+      font-family: var(--font-mono);
+      font-size: 10px;
+      letter-spacing: 0.22em;
+      text-transform: uppercase;
+      color: var(--muted);
+    }
+    h1 {
+      margin: 0;
+      font-family: var(--font-serif);
+      font-weight: 400;
+      font-size: 28px;
+      line-height: 1.2;
+    }
+    .doc-meta {
+      margin: 8px 0 0;
+      font-size: 12.5px;
+      color: var(--muted);
+    }
+    .doc-meta a { color: var(--ink); text-underline-offset: 3px; }
+    h2 {
+      margin: 28px 0 10px;
+      padding-top: 16px;
+      border-top: 1px solid var(--rule);
+      font-size: 16px;
+      font-weight: 600;
+      letter-spacing: 0.01em;
+    }
+    p { margin: 8px 0; color: var(--ink-2); }
+    ol, ul { margin: 8px 0 12px; padding-left: 22px; color: var(--ink-2); }
+    li { margin-bottom: 6px; }
+    code {
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      padding: 1px 5px;
+      background: var(--trough);
+      border-radius: 2px;
+      color: var(--ink);
+    }
+    a { color: var(--ink); text-underline-offset: 3px; }
+    @media (max-width: 640px) {
+      body { padding: 16px 12px 48px; }
+      .doc-frame { padding: 22px 18px; }
+    }
+  </style>
+</head>
+<body>
+  <article class="doc-frame">
+    <header class="doc-head">
+      <p class="eyebrow">DOULIST STUDIO · DOCUMENTATION</p>
+      <h1>豆列工坊 · 安装、机制与安全说明</h1>
+      <p class="doc-meta">
+        UTF-8 本地文档 · <a href="../index.html">← 返回工作台</a> · Markdown 源文档见 <a href="README.md">README.md</a>
+      </p>
+    </header>
+
+    <h2>1. 安装与运行前提</h2>
+    <ol>
+      <li><strong>加载扩展</strong>：下载源码目录后，在 Chrome（<code>chrome://extensions/</code>）或 Edge（<code>edge://extensions/</code>）开启开发者模式，加载包含 <code>manifest.json</code> 的根目录。点击扩展图标即可打开独立工作台。</li>
+      <li><strong>使用前提</strong>：工具复用浏览器当前已登录的豆瓣会话，不抓取登录凭据，不调用未公开接口。请仅在个人合规整理豆列与遵守 <a href="https://www.douban.com/about/legal" target="_blank" rel="noopener noreferrer">豆瓣法律声明</a> 的前提下使用；初次使用建议先用空白测试豆列执行 1 条试写。</li>
+    </ol>
+
+    <h2>2. 导入、匹配与评语</h2>
+    <ul>
+      <li>支持逐行编号文本、Markdown 列表与 CSV / TSV（推荐表头：<code>rank,artist,title,year,edition,note,douban_url</code>），自动兼容 UTF-8 与 GB18030 编码文件。</li>
+      <li><strong>严格排名</strong>：默认倒序写入（先写末位、最后写第 1 名），适配豆瓣“按添加时间最新优先”视图；目标豆列须为空，且 <code>1…N</code> 排名完整无重复。<strong>普通收藏</strong>允许追加到现有豆列，但不保证排列顺序。</li>
+      <li><strong>豆瓣评语透明度</strong>：默认写入格式为「仅写排名」（如 <code>#1</code>，若条目带附加备注则写为 <code>#1 | 备注</code>），避免与豆瓣卡片自带的专辑名/表演者重复；也可在「II. 校对」右侧或「III. 执行」预检区切换为「#N | 艺人 — 专辑」或「仅备注/留空」，且写入前全程实时预览。</li>
+      <li><strong>多版本候选</strong>：当同一张专辑在豆瓣同时存在多个同分条目且无官方版本组链接时，系统会把评价人数较高的版本排在前面，但保留人工点选确认，不替你盲猜。</li>
+    </ul>
+
+    <h2>3. 备份、历史复用与修复</h2>
+    <ul>
+      <li><strong>导出本地数据库备份</strong>：导出已提交的工作区、长期已确认映射、事件日志与归档；不含访问预算与账号凭据。</li>
+      <li><strong>合并历史链接</strong>：仅在没有活动写入计划时可导入历史 JSON 映射；历史记录不等于当前线上状态，真写前仍会核对条目实时详情页。</li>
+      <li><strong>计划冻结与解锁</strong>：点击「冻结计划 · 进入执行」后，「II. 校对」会切换为只读锁定以防候选漂移；若尚未发送过任何真实写入，可在「II. 校对」顶部提示栏或「III. 执行」直接解除计划并返回编辑。</li>
+      <li><strong>故障与顺序修复</strong>：若中途因网络超时或中断产生不确定项，系统不会自动重发；需用户人工核实豆瓣实际页面状态后，再授权重试或生成只读最小修复清单（工具绝不自动删除豆瓣条目）。</li>
+    </ul>
+
+    <h2>4. 访问节流与静默安全门禁</h2>
+    <ul>
+      <li><strong>访问控制</strong>：串行执行，每次主动操作间隔 10–15 秒，滚动 24 小时主动操作上限 200 次；北京时间 23:55–00:15 保护性停机；遇一般异常触发指数退避冷却，遇 403/429 或安全验证触发至少 24 小时冷却并立即停机，不提供绕过机制。</li>
+      <li><strong>静默写入确认</strong>：写入前须在豆瓣隐私设置手动关闭“向豆列添加内容时发动态”并在面板核对账号 ID。默认先执行「单条试运行」（写 1 条即暂停，供检查动态与豆列成员），人工确认无异常后再决定是否继续批量。</li>
+      <li><strong>原生弹窗自检</strong>：每次写入前若检测到豆瓣弹窗内出现开启状态或语义不明的“同步动态”勾选框，会立刻中止提交且不代为修改全局隐私设置。</li>
+    </ul>
+  </article>
+</body>
+</html>

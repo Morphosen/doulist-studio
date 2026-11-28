@@ -1,0 +1,23 @@
+<!doctype html><meta charset="utf-8"><title>Doulist native IndexedDB tests</title><pre id="result">RUNNING</pre><script type="module">
+import {WorkspaceRepository,openDriver,decodeWorkspace,LEGACY_KEY,LEGACY_TRAFFIC} from '../src/repository.js';
+import {blank,normalizeWorkspace} from '../src/store.js';
+const result=document.getElementById('result'),lines=[],assert=(v,m)=>{if(!v)throw Error(m);lines.push('PASS '+m);result.textContent=lines.join('\n');};
+const eq=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+try{
+ const name='doulist-native-test-'+crypto.randomUUID();const d=await openDriver(indexedDB,name);
+ const old=blank();old.text='legacy';const budget={times:[10],next:20,until:0,failures:0,lastFault:0};let marked=0;
+ const r=new WorkspaceRepository(d,{blank,normalize:normalizeWorkspace,legacyRead:async()=>({[LEGACY_KEY]:old,[LEGACY_TRAFFIC]:budget}),markMigrated:async()=>marked++});const x=await r.load();assert(x.text==='legacy'&&marked===1,'native migration committed');assert(eq(await r.trafficRead(),budget),'budget migrated');
+ const before=await d.read(),existing=(await d.exportLocal()).journal[0],record=before.records.find(x=>x.kind==='settings');let rejected=false;
+ try{await d.commit({expected:before.head,head:{...before.head,revision:2},puts:[{...record,value:JSON.stringify({...JSON.parse(record.value),text:'SHOULD NOT PERSIST'})}],deletes:[],journal:existing});}catch{rejected=true;}
+ const after=await d.read();assert(rejected&&eq(before,after),'native unique-key failure atomically rolled back record and head');
+ const second=new WorkspaceRepository(await openDriver(indexedDB,name),{blank,normalize:normalizeWorkspace});const y=await second.load();x.text='new';await r.save(x);y.text='stale';let conflict=false;try{await second.save(y);}catch{conflict=true;}assert(conflict&&decodeWorkspace((await d.read()).records).text==='new','native CAS rejected stale writer');
+ const token=r.observe(x);await r.replace(x,blank());assert(!r.isCurrent(token),'native generation fence');assert(eq(await r.trafficRead(),budget),'native reset retained budget');
+ const r3=new WorkspaceRepository(await openDriver(indexedDB,name),{blank,normalize:normalizeWorkspace});const s3=await r3.load();
+ s3.job={target:'1',mode:'demo',policy:'collection',items:[{id:'1',state:'verified',attempts:1}]};await r3.save(s3);await r3.replace(s3,blank());const afterReplace=await r3.exportLocal();assert(afterReplace.archives.length===1,'one archive created');
+ const kept=await r3.compactHistory({graceMs:86400000,keepArchives:0,keepJournal:0});assert(kept.deletedArchives===0&&kept.deletedJournal===0,'native compaction honors 24h grace period');
+ const stats=await r3.storageStats();assert(stats.archives===1&&stats.records>=1,'native storageStats works');
+ const compacted=await r3.compactHistory({graceMs:0,keepArchives:0,keepJournal:1});assert(compacted.deletedArchives===1&&compacted.committed,'native compaction deletes settled out-of-grace archive');
+ const afterCompact=await r3.exportLocal();assert(afterCompact.archives.length===0&&afterCompact.journal.at(-1).kind==='compaction','native compaction logged atomically');
+ d.close();second.driver.close();r3.driver.close();result.textContent=lines.join('\n')+'\nALL NATIVE TESTS PASSED';
+}catch(e){result.textContent=lines.join('\n')+'\nFAIL '+(e.stack||e.message);throw e;}
+</script>

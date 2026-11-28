@@ -1,0 +1,11 @@
+Bundled Local Font Notices (SIL Open Font License 1.1)
+======================================================
+
+1. Plus Jakarta Sans — The Plus Jakarta Sans Project Authors
+   License: SIL Open Font License 1.1 (https://scripts.sil.org/OFL)
+
+2. Lora — The Lora Project Authors
+   License: SIL Open Font License 1.1 (https://scripts.sil.org/OFL)
+
+All font files in this directory are loaded locally inside the extension package
+with zero external network or CDN requests.
