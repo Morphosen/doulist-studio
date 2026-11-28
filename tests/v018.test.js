@@ -168,3 +168,234 @@ test('BrowserAdapter.reveal focuses existing tab, recovers stale tab, and opens 
     globalThis.chrome = prev;
   }
 });
+
+test('tiered TrafficGate defaults: 800 read / 240 write, light dialog, 3-30m ordinary backoff, legacy state compat', async () => {
+  const {TrafficGate, LIMIT, WRITE_LIMIT, DAY} = await import('../src/traffic.js');
+  assert.equal(LIMIT, 800);
+  assert.equal(WRITE_LIMIT, 240);
+  let t = Date.UTC(2026, 0, 1, 4);
+  let disk = {times: [t - 10000], next: 0, until: 0, failures: 0, lastFault: 0};
+  const g = new TrafficGate({
+    read: async () => structuredClone(disk),
+    write: async x => { disk = structuredClone(x); },
+    now: () => t,
+    sleep: async ms => { t += ms; },
+    random: () => 0.5,
+    initialJitter: 0,
+    authorize: () => true,
+    quiet: () => false,
+  });
+  const start = t;
+  await g.before('navigation');
+  await g.before('dialog');
+  await g.before('commit');
+  const afterCommit = t;
+  // navigation=0ms (next=0), dialog=600+200=800ms, commit=max(navNext-t, pause)=2450ms -> ~3.25s total
+  assert.ok(afterCommit - start >= 2400 && afterCommit - start <= 5000);
+  const usage = await g.usage();
+  assert.deepEqual(usage, {read: 2, readLimit: 800, write: 1, writeLimit: 240});
+
+  await g.fault('页面结构超时');
+  assert.ok(disk.until - t >= 180000 && disk.until - t <= 240000);
+  await assert.rejects(g.before('dialog'), /冷却/);
+
+  t = disk.until;
+  for (let k = 0; k < 5; k++) await g.fault('结构变化');
+  assert.ok(disk.until - t <= 1800000 + 60000);
+
+  await g.fault('HTTP 429');
+  assert.ok(disk.until - t >= DAY);
+
+  disk.commitTimes = [200, 100];
+  await assert.rejects(g.before('commit'), /损坏/);
+});
+
+test('inspectPage search preserves <=6 untruncated results and trims broad >6 searches to top 4', () => {
+  const mkSearch = count => {
+    const cards = Array.from({length: count}, (_, i) => ({
+      querySelector: () => null,
+      querySelectorAll: () => [{href: `https://music.douban.com/subject/${1000 + i}/`, textContent: `Album ${i}`}],
+    }));
+    return new Function('location', 'document', 'getComputedStyle', `return (${inspectPage.toString()})('search', {query: 'Band Album'})`)(
+      {hostname: 'search.douban.com', pathname: '/music/subject_search', href: 'https://search.douban.com/music/subject_search?search_text=Band%20Album'},
+      {title: '搜索', querySelectorAll: s => (s.includes('.item-root') ? cards : []), querySelector: () => null},
+      () => ({})
+    );
+  };
+  const exact6 = mkSearch(6);
+  assert.equal(exact6.truncated, false);
+  assert.equal(exact6.ids.length, 6);
+
+  const broad10 = mkSearch(10);
+  assert.equal(broad10.truncated, true);
+  assert.equal(broad10.ids.length, 4);
+});
+
+test('inspectPage list extracts real Douban blockquote.comment and strictAudit/reconcile verify notes', async () => {
+  const {strictAudit, reconcile} = await import('../src/strict.js');
+  const mkListItem = (id, noteHtml, hasFt = true) => {
+    const titleA = {href: `https://music.douban.com/subject/${id}/`};
+    const commentNode = noteHtml === null ? null : {
+      textContent: noteHtml.label ? `${noteHtml.label}${noteHtml.text}` : noteHtml.text,
+      querySelector: sel => (sel === 'span' && noteHtml.label ? {textContent: noteHtml.label} : null),
+    };
+    const ftNode = hasFt ? {querySelector: () => commentNode} : null;
+    return {
+      querySelectorAll: sel => (sel.includes('.title') ? [titleA] : []),
+      querySelector: sel => {
+        if (sel.includes('blockquote.comment')) return commentNode;
+        if (sel === '.ft') return ftNode;
+        if (sel.includes('time')) return {textContent: '2026-11-28 20:00:00'};
+        return null;
+      },
+    };
+  };
+  const item1 = mkListItem('1', {label: '评语：', text: '#1 | Custom'});
+  const item2 = mkListItem('2', null, true);
+  const item3 = mkListItem('3', null, false);
+  const items = [item1, item2, item3];
+  const contentStub = {
+    textContent: '豆列',
+    querySelector: sel => (sel === 'h1' ? {textContent: '豆列'} : null),
+    querySelectorAll: sel => {
+      if (sel.includes('.doulist-item')) return items;
+      if (sel === 'a,span') return [{textContent: '全部(3)'}];
+      return [];
+    },
+  };
+  const doc = {
+    title: 'list',
+    querySelector: sel => (sel === '#content' ? contentStub : sel === '#content h1' ? {textContent: '豆列'} : null),
+    querySelectorAll: sel => (sel.includes('top-nav-info') ? [{href: 'https://www.douban.com/people/me/'}] : []),
+  };
+  const old = Object.fromEntries(['document', 'location', 'getComputedStyle'].map(k => [k, Object.getOwnPropertyDescriptor(globalThis, k)]));
+  Object.assign(globalThis, {document: doc, location: new URL('https://www.douban.com/doulist/42/?sort=time&sub_type='), getComputedStyle: () => ({visibility: 'visible'})});
+  let listOut;
+  try {
+    listOut = inspectPage('list', {target: '42'});
+  } finally {
+    for (const [k, v] of Object.entries(old)) if (v) Object.defineProperty(globalThis, k, v); else delete globalThis[k];
+  }
+  assert.deepEqual(listOut.notes, {'1': '#1 | Custom', '2': ''});
+
+  const adapter = new BrowserAdapter();
+  adapter.navigate = noop;
+  adapter.op = async () => ({
+    chronological: true,
+    musicRows: true,
+    ids: ['1', '2'],
+    rowKeys: [subjectUrl('1').replace(/\/$/, ''), subjectUrl('2').replace(/\/$/, '')],
+    notes: {'1': '#1', '2': '#2'},
+    rows: 2,
+    recognized: true,
+    empty: false,
+    count: 2,
+    next: null,
+    title: 'list',
+    owner: 'me',
+  });
+  const snap = await adapter.snapshotOrdered('42');
+  assert.deepEqual(snap.notes, {'1': '#1', '2': '#2'});
+
+  const job = newStrictJob(rows(2), {target: '42', mode: 'live', displayOrder: 'newest', commentStyle: 'rank'});
+  job.baseline = [];
+  job.owner = 'me';
+  job.items.forEach(i => { i.attempts = 1; i.state = 'submitted'; });
+  const audit = strictAudit(job, snap);
+  assert.equal(audit.status, 'verified');
+  assert.equal(audit.noteStatus, 'verified');
+  reconcile(job, snap);
+  assert.equal(job.items[0].message, '已观察到正确的添加顺序与评语');
+
+  const badAudit = strictAudit(job, {...snap, notes: {'1': '#1', '2': 'wrong'}});
+  assert.equal(badAudit.noteStatus, 'mismatch');
+  assert.deepEqual(badAudit.noteMismatch, ['2']);
+});
+
+test('classic truncated album resolves via version group, bilingual Douban artist matches, and search cards pre-rank', async () => {
+  const {match} = await import('../src/core.js');
+  const row = {artist: 'Radiohead', title: 'Kid A', year: '2000', edition: ''};
+  const group = 'https://music.douban.com/albums/128530';
+  const main = {
+    id: '1397189', url: subjectUrl('1397189'), title: 'Kid A', artist: '电台司令 Radiohead',
+    year: '2000', albumType: '专辑', edition: '专辑 / CD', editionWarning: false,
+    versionGroup: group, groupComplete: true, groupRatingCount: 23571, ratingCount: 23571,
+    retrievalTruncated: true, source: 'detail',
+  };
+  const minor = {
+    id: '2000001', url: subjectUrl('2000001'), title: 'Kid A', artist: 'Radiohead',
+    year: '2000', albumType: '专辑', edition: '专辑 / LP', editionWarning: false,
+    versionGroup: group, groupComplete: true, groupRatingCount: 230, ratingCount: 230,
+    retrievalTruncated: true, source: 'version-summary',
+  };
+  const res = match(row, [minor, main]);
+  assert.equal(res.selected, '1397189');
+
+  // Truncated non-grouped candidate still blocks auto-selection, and typos / collabs stay blocked
+  assert.equal(match(row, [{...main, versionGroup: null, groupComplete: false}]).selected, null);
+  assert.equal(match({artist: 'Charli XCX', title: 'BRAT', year: '2024', edition: ''}, [{...main, id: '1', url: subjectUrl('1'), title: 'BRAT', artist: 'Charli XCY', year: '2024', versionGroup: null}]).selected, null);
+  assert.equal(match({artist: 'The Beatles', title: 'Abbey Road', year: '1969', edition: ''}, [{...main, id: '2', url: subjectUrl('2'), title: 'Abbey Road', artist: '披头士乐队', year: '1969', versionGroup: null, retrievalTruncated: false}]).selected, '2');
+
+  const adapter = new BrowserAdapter();
+  const visited = [];
+  adapter.navigate = noop;
+  adapter.detail = async u => { visited.push(u); return {...main, id: u.match(/(\d+)/)[1], url: u, versionGroup: null}; };
+  adapter.op = async () => ({
+    ids: ['9001', '9002', '9003', '9004'],
+    truncated: true,
+    cards: [
+      {id: '9001', title: 'Tribute to Kid A', meta: 'Other Band / 2005', ratingCount: 12},
+      {id: '9002', title: 'Kid A Live', meta: 'Radiohead / 2001', ratingCount: 80},
+      {id: '9003', title: 'Kid A', meta: 'Radiohead / 2000', ratingCount: 23571},
+      {id: '9004', title: 'Kid B', meta: 'Other / 1999', ratingCount: 5},
+    ],
+  });
+  await adapter.search(row);
+  assert.equal(visited[0], subjectUrl('9003'));
+});
+
+test('inspectPage dialog checkbox permits pre-existing checked doulists while guarding against mutations', () => {
+  const runDialog = ({otherCheckedInitial = true, mutateOtherOnTargetClick = false, useInputButton = true} = {}) => {
+    let clicks = 0;
+    const node = (x = {}) => ({isConnected: true, disabled: false, getClientRects: () => [{}], getAttribute: () => null, closest: () => null, ...x});
+    const other = node({tagName: 'INPUT', type: 'checkbox', name: 'dl_id', value: '99', checked: otherCheckedInitial});
+    const target = node({
+      tagName: 'INPUT', type: 'checkbox', name: 'dl_id', value: '42', checked: false,
+      click() {
+        this.checked = true;
+        if (mutateOtherOnTargetClick) other.checked = false;
+      },
+    });
+    const comment = node({maxLength: -1, readOnly: false, value: '', dispatchEvent() {}});
+    const submit = node({tagName: useInputButton ? 'INPUT' : 'BUTTON', type: useInputButton ? 'button' : 'submit', value: '保存', textContent: '保存', click() { clicks++; }});
+    const form = node({
+      action: 'https://www.douban.com/',
+      method: 'post',
+      contains: () => true,
+      querySelectorAll: s => ({
+        'input[name="dl_id"]': [target, other],
+        'input[name="dl_id"]:checked': [target, other].filter(e => e.checked),
+        'textarea[name="comment"],input[name="comment"],textarea[name="desc"]': [comment],
+        'button[type="submit"],input[type="submit"],button:not([type])': useInputButton ? [] : [submit],
+        'input[type="button"]': useInputButton ? [submit] : [],
+        'input[type=checkbox],input[type=radio],[role=switch]': [target, other],
+      }[s] || []),
+    });
+    const doc = {title: 'fixture', querySelector: () => null, querySelectorAll: s => (s.includes('top-nav-info') ? [{href: 'https://www.douban.com/people/me/'}] : s.includes('dui-dialog') ? [form] : [])};
+    const old = Object.fromEntries(['document', 'location', 'getComputedStyle'].map(k => [k, Object.getOwnPropertyDescriptor(globalThis, k)]));
+    Object.assign(globalThis, {document: doc, location: new URL(subjectUrl('1')), getComputedStyle: () => ({visibility: 'visible'})});
+    try {
+      return {out: inspectPage('dialog', {id: '1', target: '42', owner: 'me', note: '#1', commit: true}), clicks, otherChecked: other.checked};
+    } finally {
+      for (const [k, v] of Object.entries(old)) if (v) Object.defineProperty(globalThis, k, v); else delete globalThis[k];
+    }
+  };
+  const ok = runDialog({otherCheckedInitial: true, mutateOtherOnTargetClick: false, useInputButton: true});
+  assert.equal(ok.out.submitted, true);
+  assert.equal(ok.clicks, 1);
+  assert.equal(ok.otherChecked, true);
+
+  const mutated = runDialog({otherCheckedInitial: true, mutateOtherOnTargetClick: true});
+  assert.equal(mutated.clicks, 0);
+  assert.match(mutated.out.error, /原有豆列勾选/);
+});

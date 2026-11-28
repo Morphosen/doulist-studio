@@ -42,16 +42,76 @@ const live = new BrowserAdapter({
     read: readTraffic,
     write: writeTraffic,
     initialJitter: 0,
-    minSpacing: 10000,
-    jitter: 5000,
-    baseCooldown: 1800000,
-    maxCooldown: 4 * 3600000,
-    cooldownJitter: 600000,
-    authorize: () => confirm('豆瓣法律声明要求相关授权。只有在你已取得相应许可时才可自动访问与写入。确认已获许可？'),
+    minSpacing: 2500,
+    jitter: 1500,
+    dialogSpacing: 600,
+    dialogJitter: 400,
+    writeMinSpacing: 5000,
+    writeJitter: 3000,
+    commitPause: 1200,
+    commitPauseJitter: 800,
+    baseCooldown: 180000,
+    maxCooldown: 1800000,
+    cooldownJitter: 60000,
+    authorize: () => askConfirm('豆瓣法律声明要求相关授权。只有在你已取得相应许可时才可自动访问与写入。确认已获许可？', { title: '合规授权确认', confirmText: '确认已获许可' }),
     paused: () => paused,
     onStatus: msg => status(msg, 'warn'),
   }),
 });
+
+let confirmResolve = null;
+
+function askConfirm(message, { title = '操作确认', confirmText = '确认', cancelText = '取消', danger = false } = {}) {
+  const dialog = $('confirmDialog');
+  const backdrop = $('confirmBackdrop');
+  const okBtn = $('confirmOk');
+  const cancelBtn = $('confirmCancel');
+  if (typeof window === 'undefined' || typeof window.addEventListener !== 'function' || !dialog || !backdrop || !okBtn || !cancelBtn) {
+    return Promise.resolve(typeof confirm === 'function' ? confirm(message) : false);
+  }
+  if (confirmResolve) {
+    const prev = confirmResolve;
+    confirmResolve = null;
+    prev(false);
+  }
+  const previousFocus = document.activeElement;
+  $('confirmTitle').textContent = title;
+  $('confirmMessage').textContent = String(message ?? '');
+  okBtn.textContent = confirmText;
+  cancelBtn.textContent = cancelText;
+  okBtn.className = danger ? 'danger-btn' : 'ink-btn';
+  backdrop.hidden = false;
+  dialog.hidden = false;
+  okBtn.focus?.();
+
+  return new Promise(resolve => {
+    const finish = result => {
+      if (!confirmResolve) return;
+      confirmResolve = null;
+      okBtn.removeEventListener('click', onOk);
+      cancelBtn.removeEventListener('click', onCancel);
+      backdrop.removeEventListener('click', onCancel);
+      window.removeEventListener('keydown', onKey);
+      dialog.hidden = true;
+      backdrop.hidden = true;
+      previousFocus?.focus?.();
+      resolve(result);
+    };
+    const onOk = () => finish(true);
+    const onCancel = () => finish(false);
+    const onKey = e => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        finish(false);
+      }
+    };
+    confirmResolve = finish;
+    okBtn.addEventListener('click', onOk);
+    cancelBtn.addEventListener('click', onCancel);
+    backdrop.addEventListener('click', onCancel);
+    window.addEventListener('keydown', onKey);
+  });
+}
 
 function setStatusDot(kind = 'ready') {
   const dot = $('statusDot');
@@ -261,7 +321,7 @@ function renderReviewLockBanner() {
     acts.append(btn('前往 III. 执行 →', () => setStage('execute'), 'rule-btn'));
     if (canReleasePlan(j) && !busy && !storageBroken) {
       acts.append(btn('解除未执行计划并返回编辑', () => exclusive(async () => {
-        if (!confirm('解除尚未发送写入的计划，保留匹配结果？')) return;
+        if (!await askConfirm('解除尚未发送写入的计划，保留匹配结果？', { title: '解除计划' })) return;
         state.job = null;
         await persist();
         status('已解除计划，可继续选择候选与编辑字段', 'ready');
@@ -697,7 +757,7 @@ function renderQueue() {
     if (!busy && !storageBroken && j.planVersion === PLAN_VERSION && !j.repair && ['failed', 'uncertain', 'sending', 'submitted'].includes(i.state)) {
       actions.append(btn('人工核实后允许重试', async () => {
         if (busy || storageBroken || !state.job?.items.includes(i)) return;
-        if (!confirm('请先在豆瓣确认该条目未被添加、原操作已结束。确定允许重新尝试？')) return;
+        if (!await askConfirm('请先在豆瓣确认该条目未被添加、原操作已结束。确定允许重新尝试？', { title: '人工重试确认' })) return;
         if (state.job.policy === 'ranked') {
           await exclusive(async () => {
             const job = state.job;
@@ -718,7 +778,7 @@ function renderQueue() {
 
     if (!busy && !storageBroken && j.policy === 'ranked' && !j.repair && ['sending', 'submitted', 'uncertain'].includes(i.state)) {
       actions.append(btn('确认操作已结束 · 核验供修复', () => exclusive(async () => {
-        if (!state.job.items.includes(i) || !confirm('请先确认旧的远程提交已结束，不会再迟到写入。本操作只读取豆列，不授权重发。继续？')) return;
+        if (!state.job.items.includes(i) || !await askConfirm('请先确认旧的远程提交已结束，不会再迟到写入。本操作只读取豆列，不授权重发。继续？', { title: '只读核验确认' })) return;
         const job = state.job;
         const s = await orderedSnapshot(live, job.target);
         settleForRepair(job, s, i.id);
@@ -729,7 +789,7 @@ function renderQueue() {
 
     if (!busy && !storageBroken && j.policy !== 'ranked' && ['sending', 'submitted', 'uncertain'].includes(i.state)) {
       actions.append(btn('确认操作已结束 · 只读结清', () => exclusive(async () => {
-        if (!state.job.items.includes(i) || !confirm('确认旧提交已经结束，不会再迟到写入？只读取豆列，不授权重发。')) return;
+        if (!state.job.items.includes(i) || !await askConfirm('确认旧提交已经结束，不会再迟到写入？只读取豆列，不授权重发。', { title: '只读结清确认' })) return;
         const job = state.job;
         settleCollection(job, await live.snapshot(job.target), i.id);
         await persist();
@@ -796,7 +856,7 @@ function renderRepair() {
         status('修复计划已更新；请再次确认执行剩余任务');
       }), 'ink-btn'),
       btn('取消修复（保留原任务）', () => exclusive(async () => {
-        if (!confirm('取消只清除本地修复计划，不撤销已手动删除的条目。继续？')) return;
+        if (!await askConfirm('取消只清除本地修复计划，不撤销已手动删除的条目。继续？', { title: '取消修复计划' })) return;
         j.repair = null;
         await persist();
         status('已取消；再次执行前会重新核验顺序');
@@ -809,7 +869,7 @@ function renderRepair() {
   if (canReleasePlan(j)) {
     const relWrap = el('div', undefined, 'repair-actions');
     relWrap.append(btn('解除未执行计划，返回审核', () => exclusive(async () => {
-      if (!confirm('解除尚未发送写入的计划，保留匹配结果？')) return;
+      if (!await askConfirm('解除尚未发送写入的计划，保留匹配结果？', { title: '解除计划' })) return;
       state.job = null;
       await persist();
       setStage('review');
@@ -830,12 +890,12 @@ function renderRepair() {
       const r = state.rows.find(x => x.rank === rank.value.trim());
       if (!r) throw Error('找不到原排名');
       const c = await live.detail(url.value.trim());
-      if (!confirm(`确认替换 #${r.rank} ${r.artist} — ${r.title} 为 ${c.artist} — ${c.title} (${c.year})？`)) return;
+      if (!await askConfirm(`确认替换 #${r.rank} ${r.artist} — ${r.title} 为 ${c.artist} — ${c.title} (${c.year})？`, { title: '条目替换确认' })) return;
       replacement = {rank: r.rank, id: c.id, url: c.url, candidate: c};
     }
     const s = await orderedSnapshot(live, j.target);
     const p = previewRepair(j, s, replacement);
-    if (!confirm(`保留 ${p.keep.length} 条；需手动移除 ${p.remove.length} 条；后续待添加 ${p.append.length} 条。将冻结修复计划，不会自动删除。继续？`)) return;
+    if (!await askConfirm(`保留 ${p.keep.length} 条；需手动移除 ${p.remove.length} 条；后续待添加 ${p.append.length} 条。将冻结修复计划，不会自动删除。继续？`, { title: '冻结修复方案' })) return;
     acceptRepair(j, p);
     await persist();
     status('修复预览已保存；请检查移除清单');
@@ -1054,14 +1114,14 @@ async function createPlan({promptConfirm = true, autoRefreshDetail = false} = {}
   state.mode = 'live';
   if ($('policy').value === 'ranked') {
     job = newStrictJob(state.rows, {target, mode: 'live', displayOrder: $('displayOrder').value, commentStyle});
-    if (promptConfirm && !confirm(`严格排名：${job.items.length} 条全部已选；${job.items.length > 100 ? '大榜单可能跨多个24小时预算周期；建议先用1–5张测试，常规10–100张更合适。拆分将改变单一榜单的物理顺序。' : ''}实际写入从 #${job.items[0].rank} 到 #${job.items.at(-1).rank}。请确认所有条目，目标必须为空，且执行期间不在其他窗口或设备编辑。继续？`)) return null;
+    if (promptConfirm && !await askConfirm(`严格排名：${job.items.length} 条全部已选；${job.items.length > 200 ? '超长榜单可能接近或跨过单日写入上限（240次/24h）；建议先用1–5张测试，常规10–200张更合适。拆分将改变单一榜单的物理顺序。' : ''}实际写入从 #${job.items[0].rank} 到 #${job.items.at(-1).rank}。请确认所有条目，目标必须为空，且执行期间不在其他窗口或设备编辑。继续？`, { title: '建立严格排名计划' })) return null;
   } else {
     const items = buildQueue(state.rows, {commentStyle});
     if (!items.length) throw Error('没有已选择且完整的条目');
     const missing = state.rows.filter(r => !r.selected || r.parseIssue).length;
     const selected = state.rows.filter(r => r.selected).length;
     if (selected !== items.length) throw Error('多个源记录映射到同一条目或选择无效；请手动处理冲突，不能静默合并');
-    if (promptConfirm && !confirm(`普通收藏：${items.length} 个条目，${missing} 行未选择或不完整（将不写入），不保证顺序。继续？`)) return null;
+    if (promptConfirm && !await askConfirm(`普通收藏：${items.length} 个条目，${missing} 行未选择或不完整（将不写入），不保证顺序。继续？`, { title: '建立普通收藏计划' })) return null;
     job = {target, mode: 'live', policy: 'collection', planVersion: PLAN_VERSION, owner: null, createdAt: new Date().toISOString(), items};
   }
   state.target = target;
@@ -1084,7 +1144,7 @@ async function executeJob({promptConfirm = true} = {}) {
       throw Error('旧计划缺少身份快照：只读核验/导出仍可使用；请勿直接继续写入。');
     }
     const fast = $('fastMode').checked === true;
-    if (promptConfirm && !confirm(`确认执行豆列 ${j.target} 的真实写入任务？\n${j.items.length} 条。${j.policy === 'ranked' ? '严格排名，目标必须满足当前计划连续前缀。' : ''}\n${j.items.length > 256 ? '实际账户容量未验证，站点拒绝时停止。\n' : ''}${fast ? '独占快速模式：每25条刷新完整快照，每次提交仍核验成员；请确认没有其他窗口或设备编辑。' : ''}`)) return;
+    if (promptConfirm && !await askConfirm(`确认执行豆列 ${j.target} 的真实写入任务？\n${j.items.length} 条。${j.policy === 'ranked' ? '严格排名，目标必须满足当前计划连续前缀。' : ''}\n${j.items.length > 256 ? '实际账户容量未验证，站点拒绝时停止。\n' : ''}${fast ? '独占快速模式：每25条刷新完整快照，每次提交仍核验成员；请确认没有其他窗口或设备编辑。' : ''}`, { title: '执行真实写入' })) return;
 
     if (!$('silentAccount').value.trim() && live.owner) $('silentAccount').value = live.owner;
     const permit = live.silent.begin({
@@ -1126,7 +1186,7 @@ async function executeJob({promptConfirm = true} = {}) {
       throw Error('无法证明豆列完整，拒绝新写入；可先使用核验');
     }
     const outstanding = j.items.filter(i => !s.ids.includes(i.id) && i.state === 'pending').length;
-    if (s.total + outstanding > 256 && !confirm('豆瓣旧版帮助写有 256 条限制，但公开豆列存在更多成员。实际账户容量未验证。确认继续？若站点拒绝，将停止且不会绕过限制。')) return;
+    if (s.total + outstanding > 256 && !await askConfirm('豆瓣旧版帮助写有 256 条限制，但公开豆列存在更多成员。实际账户容量未验证。确认继续？若站点拒绝，将停止且不会绕过限制。', { title: '豆列容量提示' })) return;
     if (paused) return;
     let execution = live;
     if (fast) execution = sessionAdapter(live, j.target, s);
@@ -1254,7 +1314,7 @@ function wire() {
 
   $('parse').onclick = () => exclusive(async () => {
     if (state.job) throw Error('已有写入计划');
-    if (state.rows.length && !confirm('重新解析会替换当前审核结果，继续？')) return;
+    if (state.rows.length && !await askConfirm('重新解析会替换当前审核结果，继续？', { title: '重新解析确认' })) return;
     const rows = parseCurrentInput();
     await persist();
     const bad = rows.filter(r => r.parseIssue).length;
@@ -1343,7 +1403,7 @@ function wire() {
 
   $('cache').onclick = async () => {
     if (!editable()) return;
-    if (!confirm('清除搜索缓存及历史确认链接？不影响现有写入计划。')) return;
+    if (!await askConfirm('清除搜索缓存及历史确认链接？不影响现有写入计划。', { title: '清除本地缓存', danger: true, confirmText: '清除缓存' })) return;
     state.cache = {};
     state.remembered = {};
     await persist();
@@ -1426,9 +1486,14 @@ function wire() {
         try { reconcile(j, s); } catch (e) { j.audit.reconcileError = e.message; }
       }
       await persist();
+      const noteMsg = j.audit.noteStatus === 'verified'
+        ? '顺序与备注已核验一致'
+        : j.audit.noteStatus === 'mismatch'
+          ? '顺序一致，但存在备注不符'
+          : '添加时间序列一致；备注未核验';
       status(
-        j.audit.orderOK && !j.audit.reconcileError ? '添加时间序列一致；备注可能未核验' : '顺序或成员不一致，查看修复面板',
-        j.audit.orderOK && !j.audit.reconcileError ? 'ready' : 'error'
+        j.audit.orderOK && !j.audit.reconcileError ? noteMsg : '顺序或成员不一致，查看修复面板',
+        j.audit.orderOK && !j.audit.reconcileError ? (j.audit.noteStatus === 'mismatch' ? 'warn' : 'ready') : 'error'
       );
       return;
     }
@@ -1472,7 +1537,7 @@ function wire() {
   };
 
   $('reset').onclick = () => exclusive(async () => {
-    if (!confirm('清除本地工作区、任务和缓存？不会删除豆瓣上的条目。若有不确定项，请先人工核实；请先导出报告。')) return;
+    if (!await askConfirm('清除本地工作区、任务和缓存？不会删除豆瓣上的条目。若有不确定项，请先人工核实；请先导出报告。', { title: '重置整个工作区', danger: true, confirmText: '确认重置' })) return;
     state = await replaceWorkspace(state, blank());
     activeRowKey = null;
     rowNodeCache.clear();
@@ -1484,7 +1549,7 @@ function wire() {
   });
 
   $('resetKeepCache').onclick = () => exclusive(async () => {
-    if (!confirm('清除本地工作区及任务，但保留仍有效的本机搜索缓存和历史确认链接？请先导出报告。不会修改豆瓣。')) return;
+    if (!await askConfirm('清除本地工作区及任务，但保留仍有效的本机搜索缓存和历史确认链接？请先导出报告。不会修改豆瓣。', { title: '清除当前任务', danger: true, confirmText: '确认清除' })) return;
     const old = state, next = blank();
     next.remembered = old.remembered || {};
     next.cache = Object.fromEntries(Object.entries(old.cache || {}).filter(([, v]) => v.version === MATCHER_VERSION && Date.now() >= v.at && Date.now() - v.at < (v.empty ? 3600000 : 86400000)));
@@ -1507,7 +1572,7 @@ function wire() {
     return exclusive(async () => {
       if (f.size > 32 * 1024 * 1024) throw Error('备份超过 32 MiB；请拆分知识库');
       const merged = mergeKnowledge(state.remembered, JSON.parse(await f.text()));
-      if (!confirm(`导入历史链接：新增 ${merged.added}，冲突 ${merged.conflicts}，忽略 ${merged.ignored}。只合并本地链接，不恢复任务或访问预算。继续？`)) return;
+      if (!await askConfirm(`导入历史链接：新增 ${merged.added}，冲突 ${merged.conflicts}，忽略 ${merged.ignored}。只合并本地链接，不恢复任务或访问预算。继续？`, { title: '合并历史链接' })) return;
       state.remembered = merged.remembered;
       await persist();
       status('知识库已合并；导入的链接须重新核对详情', 'ready');
