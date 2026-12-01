@@ -1,9 +1,11 @@
 // Pure UI helpers, organic chisel-brush ink marks, and read-only evidence projections.
 import {exactNorm, subjectUrl, listUrl} from './core.js';
+import {ratingEvidence} from './versions.js';
 
 export const STATUS_LABELS = {
   pending: '待处理',
   preselected: '高可信预选',
+  suggested: '建议采纳',
   review: '待人工确认',
   'no-result': '未找到候选',
   failed: '失败',
@@ -118,6 +120,8 @@ export function rowBadgeSpec(r) {
   if (r.searchState === 'failed') return {text: '搜索失败', tone: 'danger'};
   if (r.searchState === 'no-result') return {text: '未找到', tone: 'danger'};
   if (r.searchState === 'skipped') return {text: '已跳过', tone: 'neutral'};
+  if (r.searchPaused) return {text: '搜索已暂停', tone: 'review'};
+  if (r.searchState === 'suggested') return {text: '建议采纳', tone: 'review'};
   const sel = r.selected ? r.candidates?.find(c => c.id === r.selected) : null;
   if (sel) {
     if (sel.source === 'historical-approved') return {text: '历史快照·待写前核对', tone: 'history'};
@@ -145,7 +149,13 @@ export function formatCount(n, unit = '') {
   return n.toLocaleString('en-US') + unit;
 }
 
+export function formatRating(c, unit = '') {
+  const evidence = ratingEvidence(c);
+  return evidence.state === 'low-or-none' ? '暂无足够评分' : formatCount(evidence.count, unit);
+}
+
 export function sourceLabel(c) {
+  if (c.source === 'search-card') return '搜索卡片 · 待核对详情';
   if (c.source === 'version-summary') return '版本摘要';
   if (c.source === 'historical-approved') {
     const dt = c.historyAt ? new Date(c.historyAt).toLocaleDateString() : '未知';
@@ -166,7 +176,7 @@ export function rowFingerprint(r, inspected, locked) {
   const sel = r.selected ? r.candidates?.find(c => c.id === r.selected) : null;
   return JSON.stringify([
     r.key, r.rank, r.artist, r.title, r.year, r.edition, r.parseIssue, r.searchState,
-    r.selected, r.candidates?.length || 0, r.error || '',
+    r.selected, r.suggestedId, r.searchPaused, r.candidates?.length || 0, r.error || '',
     sel ? [sel.id, sel.title, sel.artist, sel.year, sel.edition, sel.source] : null,
     inspected, locked,
   ]);
@@ -197,14 +207,17 @@ export function computeDimChecks(row, candidate) {
 
 export function buildCandidatePlate(r, c, {locked, radioName, onSelect}) {
   const selected = r.selected === c.id;
-  const card = el('div', undefined, 'candidate' + (selected ? ' selected' : '') + (locked ? ' is-locked' : ''));
+  const suggested = r.searchState === 'suggested' && r.suggestedId === c.id;
+  const canSelect = !locked && c.source !== 'search-card';
+  const card = el('div', undefined, 'candidate' + (selected ? ' selected' : '') +
+    (suggested ? ' is-suggested' : '') + (canSelect ? '' : ' is-locked'));
   const radio = el('input');
   radio.type = 'radio';
   radio.name = radioName;
   radio.checked = selected;
-  radio.disabled = locked;
+  radio.disabled = !canSelect;
   radio.setAttribute('aria-label', `选择 ${c.title} (${c.year || '年份未知'})`);
-  radio.addEventListener('change', () => onSelect(c));
+  radio.addEventListener('change', () => { if (canSelect) onSelect(c); });
 
   const body = el('div', undefined, 'candidate-body');
   const top = el('div', undefined, 'candidate-top');
@@ -224,12 +237,13 @@ export function buildCandidatePlate(r, c, {locked, radioName, onSelect}) {
   addKv('艺人', c.artist || '未知', artistDiff);
   addKv('年份', c.year || '未知', yearDiff);
   addKv('版本', c.edition || '未知');
-  addKv('评价', formatCount(c.groupRatingCount ?? c.ratingCount, ' 人'));
+  addKv('评价', formatRating(c, ' 人'));
   addKv('听过', formatCount(c.listenedCount, ' 人'));
   addKv('来源', sourceLabel(c));
 
   const reasonsWrap = el('div', undefined, 'candidate-reasons');
   if (selected) reasonsWrap.append(evidenceBadge('当前已选', 'verified', '', `sel-${c.id}`));
+  if (suggested) reasonsWrap.append(evidenceBadge('建议采纳', 'review', '', `suggested-${c.id}`));
   if (c.source === 'historical-approved') {
     reasonsWrap.append(evidenceBadge('未刷新快照', 'history', '', `hist-${c.id}`));
   }

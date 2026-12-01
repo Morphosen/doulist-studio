@@ -1,7 +1,9 @@
 import { subjectId } from './core.js';
 import { WorkspaceRepository, openDriver, LEGACY_KEY, LEGACY_TRAFFIC, MIGRATED } from './repository.js';
 
-export const MATCHER_VERSION = 6;
+export const MATCHER_VERSION = 9;
+// Search results and unfinished retrievals use this revision without changing review selections.
+const RETRIEVAL_VERSION = 3;
 
 export const blank = () => ({
   schema: 1,
@@ -40,6 +42,8 @@ export function normalizeWorkspace(x) {
     state.cache = {};
     if (!state.job) {
       for (const r of state.rows) {
+        if (!r || typeof r !== 'object') continue;
+        delete r.searchCheckpoint;
         if (r.searchState === 'preselected') {
           r.selected = null;
           r.searchState = 'review';
@@ -125,10 +129,22 @@ export const exportLocal = () => repo().exportLocal();
 export const storageStats = () => repo().storageStats();
 export const compactHistory = options => repo().compactHistory(options);
 
-export const cacheKey = r => JSON.stringify([r.artist, r.title]);
+function aliasDigest(aliases) {
+  const data = JSON.stringify(Object.keys(aliases).sort().map(key => [
+    key, Array.isArray(aliases[key]) ? [...new Set(aliases[key])].sort() : [],
+  ]));
+  let hash = 0xcbf29ce484222325n;
+  for (let i = 0; i < data.length; i++) {
+    hash = BigInt.asUintN(64, (hash ^ BigInt(data.charCodeAt(i))) * 0x100000001b3n);
+  }
+  return hash.toString(16);
+}
+
+export const cacheKey = (r, aliases = {}) =>
+  JSON.stringify([r.artist, r.title, r.year || '', r.edition || '', aliasDigest(aliases), RETRIEVAL_VERSION]);
 
 export function getCache(state, r, now = Date.now()) {
-  const c = state.cache[cacheKey(r)];
+  const c = state.cache[cacheKey(r, state.aliases)];
   return c &&
     c.version === MATCHER_VERSION &&
     Array.isArray(c.items) &&
@@ -136,14 +152,17 @@ export function getCache(state, r, now = Date.now()) {
     Number.isFinite(c.at) &&
     now - c.at < (c.empty ? 3600000 : 86400000) &&
     now >= c.at
-    ? c.items
+    ? Object.defineProperty([...c.items], 'trace', { value: c.trace || [] })
     : null;
 }
 
 export function putCache(state, r, items) {
-  if (!Array.isArray(items) || (!items.length && !items.explicitEmpty)) return;
+  if (!Array.isArray(items) || items.cacheable === false || (!items.length && !items.explicitEmpty)) return;
   const now = Date.now();
-  state.cache[cacheKey(r)] = { version: MATCHER_VERSION, at: now, items, empty: items.explicitEmpty === true };
+  state.cache[cacheKey(r, state.aliases)] = {
+    version: MATCHER_VERSION, at: now, items: [...items], empty: items.explicitEmpty === true,
+    trace: items.trace || [],
+  };
   const keys = Object.keys(state.cache).sort((a, b) => state.cache[b].at - state.cache[a].at);
   let size = 2;
   let n = 0;

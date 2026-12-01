@@ -3,12 +3,12 @@ import {rememberApproved, resolveCandidates, mergeKnowledge} from './remembered.
 import {TrafficGate} from './traffic.js';
 import {PLAN_VERSION, newStrictJob, runStrict, strictAudit, orderedSnapshot, reconcile, authorizeRankedRetry, previewRepair, acceptRepair, finishRepair, settleForRepair, canReleasePlan} from './strict.js';
 import {sessionAdapter} from './session.js';
-import {parse, inputIssue, match, subjectId, listId, buildQueue, noteFor, csvSpreadsheetCell, subjectUrl, listUrl} from './core.js';
+import {parse, inputIssue, match, subjectId, listId, buildQueue, noteFor, csvSpreadsheetCell, subjectUrl, listUrl, musicSearchUrl} from './core.js';
 import {load, save, blank, cacheKey, MATCHER_VERSION, replaceWorkspace, observe, isCurrent, readTraffic, writeTraffic, exportLocal} from './store.js';
 import {runQueue, verifyQueue, settleCollection} from './queue.js';
 import {BrowserAdapter, wait} from './site.js';
 import {
-  el, btn, link, evidenceBadge, rowBadgeSpec, queueBadgeSpec, formatCount, sourceLabel,
+  el, btn, link, evidenceBadge, rowBadgeSpec, queueBadgeSpec, formatRating, sourceLabel,
   filterRows, rowFingerprint, computeDimChecks, buildCandidatePlate, buildRowElement, renderAuditLedgerView,
 } from './ui.js';
 
@@ -37,7 +37,7 @@ let initializedVerifiedSet = false;
 const live = new BrowserAdapter({
   interval: 600,
   paused: () => paused,
-  onStatus: msg => status(msg, 'busy'),
+  onStatus: msg => status(msg, /续等|秒后重试/.test(msg) ? 'warn' : 'busy'),
   traffic: new TrafficGate({
     read: readTraffic,
     write: writeTraffic,
@@ -154,6 +154,7 @@ function initTheme() {
 function setStage(nextStage) {
   if (!['import', 'review', 'execute'].includes(nextStage)) return;
   activeStage = nextStage;
+  if ($('reveal')) $('reveal').textContent = activeStage === 'execute' ? '查看执行用豆瓣页' : '查看豆瓣音乐页';
   const map = {
     import: ['tabImport', 'stageImport'],
     review: ['tabReview', 'stageReview'],
@@ -341,7 +342,8 @@ function renderInspector(row) {
   const sig = row
     ? JSON.stringify([
         row.key, row.rank, row.artist, row.title, row.year, row.edition, row.note, row.url,
-        row.parseIssue, row.sourceIssue, row.searchState, row.selected, row.recommendation, row.error,
+        row.parseIssue, row.sourceIssue, row.searchState, row.selected, row.suggestedId,
+        row.recommendation, row.error, row.decisionReasons, row.searchPaused,
         (row.candidates || []).map(c => [c.id, c.score, c.source, c.year, c.edition, c.ratingCount, c.groupRatingCount]),
         locked, busy, !!state.job, commentStyle,
       ])
@@ -385,7 +387,7 @@ function renderInspector(row) {
   };
   addMetric('SCORE', selectedCand ? `${selectedCand.score ?? '—'}` : '—');
   addMetric('YEAR', selectedCand?.year || row.year || '未知');
-  addMetric('RATINGS', selectedCand ? formatCount(selectedCand.groupRatingCount ?? selectedCand.ratingCount) : '—');
+  addMetric('RATINGS', selectedCand ? formatRating(selectedCand) : '—');
   addMetric('SOURCE', selectedCand ? sourceLabel(selectedCand) : '未搜索');
   wrap.append(ruler);
 
@@ -405,6 +407,17 @@ function renderInspector(row) {
   if (row.parseIssue) wrap.append(el('div', row.parseIssue, 'error-banner'));
   if (row.error) wrap.append(el('div', row.error, 'error-banner'));
   if (row.recommendation) wrap.append(el('p', row.recommendation, 'micro-note'));
+  if (row.searchState === 'suggested' && !locked) {
+    const suggested = row.candidates.find(c => c.id === row.suggestedId && c.source === 'detail');
+    if (suggested) wrap.append(btn('采纳此推荐', async () => {
+      if (!editable(row) || row.searchState !== 'suggested' || row.suggestedId !== suggested.id) return;
+      row.selected = suggested.id;
+      row.suggestedId = null;
+      row.searchState = 'manual';
+      await persist({rowIndex: state.rows.indexOf(row)});
+      render();
+    }, 'rule-btn suggested-action'));
+  }
 
   // Transparent Douban Comment Proof Strip (always visible without scrolling)
   const commentSec = el('div', undefined, 'comment-strip');
@@ -447,8 +460,9 @@ function renderInspector(row) {
         locked,
         radioName: `inspect-${row.key}`,
         onSelect: async cand => {
-          if (!editable(row) || !row.candidates.some(x => x.id === cand.id)) return;
+          if (!editable(row) || cand.source === 'search-card' || !row.candidates.some(x => x.id === cand.id)) return;
           row.selected = cand.id;
+          row.suggestedId = null;
           row.searchState = 'manual';
           await persist({rowIndex: state.rows.indexOf(row)});
           render();
@@ -479,6 +493,8 @@ function renderInspector(row) {
         if (!isCurrent(token)) throw Error('审核记录已变化，丢弃旧结果');
         const m = match({...row, url: c.url}, [...row.candidates.filter(x => x.id !== c.id), c], state.aliases);
         Object.assign(row, m, {selected: null, searchState: 'review', url: c.url, error: '', reusedHint: false, ignoreRemembered: true});
+        delete row.searchCheckpoint;
+        row.searchPaused = false;
         await persist({rowIndex: state.rows.indexOf(row)});
         status('已核对真实详情；请手动选择正确版本');
       });
@@ -488,27 +504,30 @@ function renderInspector(row) {
 
     const actions = el('div', undefined, 'dossier-actions');
     actions.append(
-      btn('重新搜索', async () => {
+      btn('重新搜索', () => {
         if (!editable(row)) return;
-        delete state.cache[cacheKey(row)];
-        row.ignoreRemembered = true;
-        row.reusedHint = false;
-        row.url = '';
-        row.selected = null;
-        row.searchState = 'pending';
-        row.candidates = [];
-        await persist({rowIndex: state.rows.indexOf(row)});
-        render();
+        return exclusive(async () => {
+          delete state.cache[cacheKey(row, state.aliases)];
+          Object.assign(row, {ignoreRemembered: true, reusedHint: false, url: '', selected: null,
+            suggestedId: null, searchState: 'pending', candidates: [], error: '', recommendation: '',
+            searchPaused: false, decisionReasons: [], searchTrace: []});
+          delete row.searchCheckpoint;
+          await persist({rowIndex: state.rows.indexOf(row)});
+          if (!row.parseIssue) await searchRow(row, {forceFreshSearch: true});
+        });
       }, 'rule-btn'),
       btn('跳过此项', async () => {
         if (!editable(row)) return;
         row.selected = null;
+        row.suggestedId = null;
         row.searchState = 'skipped';
+        row.searchPaused = false;
+        delete row.searchCheckpoint;
         await persist({rowIndex: state.rows.indexOf(row)});
         render();
       }, 'quiet-btn'),
       link(
-        'https://search.douban.com/music/subject_search?search_text=' + encodeURIComponent(`${row.artist} ${row.title}`) + '&cat=1003',
+        musicSearchUrl(`${row.artist} ${row.title}`),
         '豆瓣手动搜索 ↗',
         'quiet-link'
       )
@@ -553,6 +572,13 @@ function renderInspector(row) {
         row.selected = null;
         row.candidates = [];
         row.searchState = 'pending';
+        row.suggestedId = null;
+        row.recommendation = '';
+        row.error = '';
+        row.searchPaused = false;
+        row.decisionReasons = [];
+        row.searchTrace = [];
+        delete row.searchCheckpoint;
       }
       await persist({rowIndex: state.rows.indexOf(row)});
       render();
@@ -601,8 +627,9 @@ function renderRowsList() {
         locked,
         onInspect: key => { activeRowKey = key; render(); },
         onSelectCandidate: async cand => {
-          if (!editable(r) || !r.candidates.some(x => x.id === cand.id)) return;
+          if (!editable(r) || cand.source === 'search-card' || !r.candidates.some(x => x.id === cand.id)) return;
           r.selected = cand.id;
+          r.suggestedId = null;
           r.searchState = 'manual';
           await persist({rowIndex: state.rows.indexOf(r)});
           render();
@@ -635,8 +662,9 @@ function renderRowsList() {
             renderRowsList();
           },
           onSelectCandidate: async cand => {
-            if (!editable(r) || !r.candidates.some(x => x.id === cand.id)) return;
+            if (!editable(r) || cand.source === 'search-card' || !r.candidates.some(x => x.id === cand.id)) return;
             r.selected = cand.id;
+            r.suggestedId = null;
             r.searchState = 'manual';
             await persist({rowIndex: state.rows.indexOf(r)});
             render();
@@ -908,6 +936,8 @@ function render() {
   const rs = state.rows;
   const selected = rs.filter(r => r.selected).length;
   const pendingReview = rs.filter(r => !r.selected && r.searchState !== 'skipped').length;
+  $('search').textContent = rs.some(r => r.searchState === 'pending' && (r.searchPaused || r.searchCheckpoint))
+    ? '继续搜索' : '搜索待处理';
   const verified = state.job?.items.filter(i => ['verified', 'existing'].includes(i.state)).length || 0;
 
   const folio = $('heroCounter');
@@ -980,6 +1010,8 @@ async function exclusive(fn) {
     const until = e.cooldownUntil || await live.traffic.cooldownUntil().catch(() => 0);
     if (until > Date.now()) {
       startCooldownTimer(until, '已停止：' + (e.message || e).split('；')[0], e.code === 'restricted');
+    } else if (e.searchPaused) {
+      status(e.message + '。已保存搜索断点，可点击「继续搜索」。', 'warn');
     } else {
       status('已停止：' + (e.message || e) + (e.diagnostic ? '（结构诊断已记录，可导出报告 JSON 查看）' : ''), 'error');
     }
@@ -1057,6 +1089,41 @@ function parseCurrentInput() {
   return rows;
 }
 
+async function searchRow(row, {forceFreshSearch = false} = {}) {
+  const rowIndex = state.rows.indexOf(row);
+  status(`搜索 #${row.rank} ${row.artist} — ${row.title}`, 'busy');
+  let token = observe(state, row);
+  const checkCurrent = () => {
+    if (!isCurrent(token)) throw Object.assign(Error('审核记录已变化，丢弃旧搜索结果'), {staleSearch: true});
+  };
+  try {
+    const result = await resolveCandidates(state, row, live, {
+      historicalPreview: $('historicalPreview').checked === true,
+      forceFreshSearch,
+      onCheckpoint: async checkpoint => {
+        checkCurrent();
+        row.searchCheckpoint = checkpoint;
+        await persist({rowIndex});
+        token = observe(state, row);
+      },
+    });
+    checkCurrent();
+    delete row.searchCheckpoint;
+    Object.assign(row, result, {error: '', searchPaused: false});
+    await persist({rowIndex});
+    status('搜索完成，请复核候选', 'ready');
+  } catch (e) {
+    if (e.storageStop || e.staleSearch) throw e;
+    checkCurrent();
+    row.searchPaused = !!(e.searchPaused || e.trafficStop || row.searchCheckpoint);
+    row.searchState = row.searchPaused || e.code === 'login' ? 'pending' : 'failed';
+    row.error = e.message;
+    await persist({rowIndex});
+    if (row.searchPaused) e.searchPaused = true;
+    throw e;
+  }
+}
+
 async function searchPendingRows() {
   const pendingCount = state.rows.filter(r => r.searchState === 'pending' && !r.parseIssue).length;
   if (!pendingCount) {
@@ -1066,21 +1133,8 @@ async function searchPendingRows() {
   for (const r of state.rows) {
     if (paused) break;
     if (r.searchState !== 'pending' || r.parseIssue) continue;
-    status(`搜索 #${r.rank} ${r.artist} — ${r.title}`, 'busy');
-    try {
-      const token = observe(state, r);
-      const result = await resolveCandidates(state, r, live, {historicalPreview: $('historicalPreview').checked === true});
-      if (!isCurrent(token)) throw Error('审核记录已变化，丢弃旧搜索结果');
-      Object.assign(r, result, {error: ''});
-      await persist({rowIndex: state.rows.indexOf(r)});
-      render();
-    } catch (e) {
-      if (e.storageStop) throw e;
-      r.searchState = e.trafficStop || e.code === 'login' ? 'pending' : 'failed';
-      r.error = e.message;
-      await persist({rowIndex: state.rows.indexOf(r)});
-      throw e;
-    }
+    await searchRow(r);
+    render();
   }
   status(paused ? '搜索已暂停' : '搜索结束，请复核候选', paused ? 'warn' : 'ready');
 }
@@ -1339,7 +1393,8 @@ function wire() {
     if (state.job) throw Error('已有写入计划');
     let accepted = 0, tied = 0;
     for (const r of state.rows) {
-      if (r.selected || r.searchState === 'skipped' || r.parseIssue || !r.candidates?.length) continue;
+      if (r.selected || ['skipped', 'suggested'].includes(r.searchState) ||
+          r.decisionReasons?.length || r.parseIssue || !r.candidates?.length) continue;
       const [best, next] = r.candidates;
       if (best.score >= 95 && (!next || best.score - next.score >= 10)) {
         r.selected = best.id;
@@ -1364,15 +1419,21 @@ function wire() {
     if (!x || Array.isArray(x) || typeof x !== 'object' || !Object.values(x).every(v => Array.isArray(v) && v.every(a => typeof a === 'string'))) {
       throw Error('别名必须为对象，值为字符串数组');
     }
+    const changed = cacheKey({}, x) !== cacheKey({}, state.aliases);
     state.aliases = x;
     for (const r of state.rows) {
+      if (changed) {
+        delete r.searchCheckpoint;
+        r.searchPaused = false;
+      }
       if (r.candidates.length && !['manual', 'skipped'].includes(r.searchState)) {
-        Object.assign(
-          r,
-          r.reusedHint
+        const updated = r.reusedHint
             ? {...match({...r, url: r.candidates[0].url}, r.candidates, x), selected: null, searchState: 'review', recommendation: r.candidates[0].source === 'historical-approved' ? '历史快照未刷新；需人工确认，写前核对' : '历史链接需人工确认'}
-            : match(r, r.candidates, x)
-        );
+            : match(r, r.candidates, x);
+        if (changed && updated.searchState === 'preselected') {
+          Object.assign(updated, {selected: null, searchState: 'review', recommendation: '别名已变更，请重新搜索以检查竞争条目'});
+        }
+        Object.assign(r, updated);
       }
     }
     await persist();
@@ -1388,7 +1449,7 @@ function wire() {
       if (['failed', 'no-result'].includes(r.searchState) && !r.selected) {
         r.searchState = 'pending';
         r.error = '';
-        if (r.candidates.length) delete state.cache[cacheKey(r)];
+        if (r.candidates.length) delete state.cache[cacheKey(r, state.aliases)];
         count++;
       }
     }
@@ -1512,22 +1573,28 @@ function wire() {
 
   $('reveal').onclick = async () => {
     try {
-      const target = state.job?.target || listId($('target').value.trim());
-      const activeRow = state.rows?.find(r => r.key === activeRowKey);
+      const musicOnly = activeStage !== 'execute';
+      const target = !musicOnly && (state.job?.target || listId($('target').value.trim()));
+      const activeRow = state.rows?.find(r => r.key === activeRowKey) || state.rows?.find(r => r.searchPaused) || state.rows?.[0];
       const activeCand = activeRow?.candidates?.find(c => c.id === activeRow.selected) || activeRow?.candidates?.[0];
       const activeUrl = activeCand?.url && subjectId(activeCand.url) ? activeCand.url : null;
-      const owner = accountId($('silentAccount')?.value || live.owner || state.job?.owner || '');
-      const fallbackUrl = target
-        ? listUrl(target)
-        : activeUrl || (owner ? `https://www.douban.com/people/${owner}/` : 'https://www.douban.com/mine/');
-      const res = await live.reveal(fallbackUrl);
-      if (!busy) {
+      let fallbackUrl;
+      if (musicOnly) {
+        const query = activeRow && [activeRow.artist, activeRow.title].filter(Boolean).join(' ');
+        const requestedUrl = subjectId(activeRow?.url) ? activeRow.url : null;
+        fallbackUrl = activeUrl || requestedUrl || (query ? musicSearchUrl(query) : 'https://music.douban.com/');
+      } else {
+        const owner = accountId($('silentAccount')?.value || live.owner || state.job?.owner || '');
+        fallbackUrl = target ? listUrl(target) : owner ? `https://www.douban.com/people/${owner}/` : 'https://www.douban.com/mine/';
+      }
+      const res = await live.reveal(fallbackUrl, {musicOnly});
+      if (!busy && !cooldownTimer) {
         status(
           res?.opened === 'existing-tab'
             ? '已切换至当前自动化豆瓣标签页'
             : target
               ? `尚未启动自动化标签页，已打开目标豆列 ${target}`
-              : '尚未启动自动化标签页，已打开豆瓣页面',
+              : musicOnly ? '已打开豆瓣音乐页面' : '已打开执行用豆瓣页面',
           'ready'
         );
       }
@@ -1593,6 +1660,10 @@ function wire() {
     'doulist-report.json',
     JSON.stringify({
       ...state,
+      rows: state.rows.map(({searchCheckpoint, ...row}) => ({
+        ...row,
+        searchTrace: searchCheckpoint?.cursor?.trace || row.searchTrace || [],
+      })),
       cache: undefined,
       remembered: undefined,
       liveSessionMetrics: {...live.metrics, traffic: live.traffic.metrics, lastDiagnostic: live.lastDiagnostic},

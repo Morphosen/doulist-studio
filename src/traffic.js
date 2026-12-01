@@ -25,6 +25,7 @@ const validTimes = a =>
 
 const RESTRICTED_RE = /HTTP (?:403|429)|验证码|访问限制|访问异常|频率限制|操作过于频繁|请求过于频繁|安全验证|Too Many Requests|Forbidden/i;
 const LOGIN_RE = /^(需要登录豆瓣|未识别登录账户|未登录|需登录)(?:[，：；。\s]|$)/;
+const READ_RETRY_WINDOW = 5 * 60 * 1000;
 
 export class TrafficGate {
   constructor({
@@ -96,6 +97,10 @@ export class TrafficGate {
       (x.commitNext !== undefined && !(Number.isFinite(x.commitNext) && x.commitNext >= 0))
     ) {
       throw new TrafficStop('访问预算记录损坏，停止自动访问');
+    }
+    if ((x.readRetryTimes !== undefined && !validTimes(x.readRetryTimes)) ||
+        (x.readFailures !== undefined && (!Number.isSafeInteger(x.readFailures) || x.readFailures < 0))) {
+      throw new TrafficStop('读取重试记录损坏，停止自动访问');
     }
     return { ...x, commitTimes: x.commitTimes || [], commitNext: x.commitNext || 0 };
   }
@@ -212,17 +217,25 @@ export class TrafficGate {
   }
 
   async fault(reason = '') {
-    const text = String(reason);
-    if (LOGIN_RE.test(text) && !RESTRICTED_RE.test(text)) return;
+    const detail = typeof reason === 'object' && reason !== null ? reason : {};
+    const text = String(detail.message || reason);
+    const restricted = detail.code === 'restricted' || [403, 429].includes(detail.responseStatus) || RESTRICTED_RE.test(text);
+    if (!restricted && (detail.code === 'login' || LOGIN_RE.test(text) ||
+        (detail.phase === 'search' && ['offline', 'tab-closed', 'not-sent'].includes(detail.code)))) return;
 
     const task = this.tail
       .catch(() => {})
       .then(async () => {
         const s = await this.state();
         const t = this.now();
+        if (!restricted && detail.phase === 'search' && detail.code === 'read-timeout' &&
+            Number.isInteger(detail.responseStatus) && detail.responseStatus >= 200 && detail.responseStatus < 300) {
+          s.readFailures = Math.min(4, (s.readFailures || 0) + 1);
+          await this.write(s);
+          return;
+        }
         s.failures = t - s.lastFault < DAY ? Math.min(4, s.failures + 1) : 1;
         s.lastFault = t;
-        const restricted = RESTRICTED_RE.test(text);
         const span = restricted ? DAY : Math.min(this.maxCooldown, this.baseCooldown * 2 ** (s.failures - 1));
         const jitterMs = this.cooldownJitter > 0 ? Math.floor(this.random() * this.cooldownJitter) : 0;
         s.until = Math.max(s.until, t + span + jitterMs);
@@ -238,6 +251,30 @@ export class TrafficGate {
       stop.notSent = false;
       throw stop;
     }
+  }
+
+  reserveReadRetry() {
+    const task = this.tail.catch(() => {}).then(async () => {
+      const s = await this.state();
+      const t = this.now();
+      this.check(s, t);
+      const recent = (s.readRetryTimes || []).filter(time => time > t - READ_RETRY_WINDOW && time <= t);
+      if (recent.length >= 3 || s.readFailures > 2) return false;
+      s.readRetryTimes = [...recent, t];
+      await this.write(s);
+      return true;
+    });
+    this.tail = task;
+    return task;
+  }
+
+  readSucceeded() {
+    const task = this.tail.catch(() => {}).then(async () => {
+      const s = await this.state();
+      if (s.readFailures) await this.write({ ...s, readFailures: 0 });
+    });
+    this.tail = task;
+    return task;
   }
 
   async cooldownUntil() {

@@ -158,11 +158,17 @@ test('BrowserAdapter.reveal focuses existing tab, recovers stale tab, and opens 
     const r2 = await a.reveal('https://www.douban.com/doulist/42/');
     assert.equal(r2.opened, 'existing-tab');
     assert.equal(updated[0][0], 12);
+    globalThis.chrome.tabs.get = async () => ({id: 12, url: 'https://www.douban.com/mine/'});
+    const musicUrl = 'https://search.douban.com/music/subject_search?search_text=Band%20Album&cat=1003';
+    assert.equal((await a.reveal(musicUrl, {musicOnly:true})).opened, 'new-tab');
+    assert.equal(created.at(-1).url, musicUrl);
+    globalThis.chrome.tabs.get = async () => ({id: 12, url: 'https://sec.douban.com/c'});
+    assert.equal((await a.reveal(musicUrl, {musicOnly:true})).opened, 'existing-tab');
     globalThis.chrome.tabs.update = async () => { throw Error('No tab with id'); };
     const r3 = await a.reveal('https://www.douban.com/mine/');
     assert.equal(r3.opened, 'new-tab');
     assert.equal(a.tab, null);
-    assert.equal(created[1].url, 'https://www.douban.com/mine/');
+    assert.equal(created.at(-1).url, 'https://www.douban.com/mine/');
     await assert.rejects(a.reveal('https://evil.example/'), /不允许打开非豆瓣/);
   } finally {
     globalThis.chrome = prev;
@@ -210,7 +216,7 @@ test('tiered TrafficGate defaults: 800 read / 240 write, light dialog, 3-30m ord
   await assert.rejects(g.before('commit'), /损坏/);
 });
 
-test('inspectPage search preserves <=6 untruncated results and trims broad >6 searches to top 4', () => {
+test('inspectPage search exposes all observed cards up to 60', () => {
   const mkSearch = count => {
     const cards = Array.from({length: count}, (_, i) => ({
       querySelector: () => null,
@@ -227,8 +233,12 @@ test('inspectPage search preserves <=6 untruncated results and trims broad >6 se
   assert.equal(exact6.ids.length, 6);
 
   const broad10 = mkSearch(10);
-  assert.equal(broad10.truncated, true);
-  assert.equal(broad10.ids.length, 4);
+  assert.equal(broad10.truncated, false);
+  assert.equal(broad10.ids.length, 10);
+  const broad61 = mkSearch(61);
+  assert.equal(broad61.truncated, true);
+  assert.equal(broad61.ids.length, 60);
+  assert.equal(broad61.cards.length, 60);
 });
 
 test('inspectPage list extracts real Douban blockquote.comment and strictAudit/reconcile verify notes', async () => {
@@ -331,8 +341,8 @@ test('classic truncated album resolves via version group, bilingual Douban artis
   const res = match(row, [minor, main]);
   assert.equal(res.selected, '1397189');
 
-  // Truncated non-grouped candidate still blocks auto-selection, and typos / collabs stay blocked
-  assert.equal(match(row, [{...main, versionGroup: null, groupComplete: false}]).selected, null);
+  // A strong detail can preselect after the available cards have been examined.
+  assert.equal(match(row, [{...main, versionGroup: null, groupComplete: false}]).selected, '1397189');
   assert.equal(match({artist: 'Charli XCX', title: 'BRAT', year: '2024', edition: ''}, [{...main, id: '1', url: subjectUrl('1'), title: 'BRAT', artist: 'Charli XCY', year: '2024', versionGroup: null}]).selected, null);
   assert.equal(match({artist: 'The Beatles', title: 'Abbey Road', year: '1969', edition: ''}, [{...main, id: '2', url: subjectUrl('2'), title: 'Abbey Road', artist: '披头士乐队', year: '1969', versionGroup: null, retrievalTruncated: false}]).selected, '2');
 

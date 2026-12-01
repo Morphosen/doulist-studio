@@ -1,4 +1,4 @@
-import { canonicalPick } from './versions.js';
+import { canonicalPick, ratingEvidence } from './versions.js';
 
 export const BUILTIN_ALIASES = {
   'The Beatles': ['披头士', '披头士乐队', '甲壳虫', '甲壳虫乐队'],
@@ -92,6 +92,8 @@ export function listId(value) {
 
 export const subjectUrl = id => `https://music.douban.com/subject/${id}/`;
 export const listUrl = id => `https://www.douban.com/doulist/${id}/`;
+export const musicSearchUrl = query => 'https://search.douban.com/music/subject_search?search_text=' +
+  encodeURIComponent(query.trim()) + '&cat=1003';
 
 export function csv(text, sep = ',') {
   const rows = [];
@@ -321,6 +323,7 @@ export function similarity(a, b) {
 }
 
 const versions = [
+  ['box', /\bbox[\s-]*set\b|盒装|盒裝|套装|套裝/iu],
   ['deluxe', /\bdeluxe\b|豪华|豪華/iu],
   ['remaster', /\bremaster(?:ed)?\b|重制|重製|再版/iu],
   ['live', /\blive\b|现场|現場|演唱会|演唱會/iu],
@@ -349,6 +352,86 @@ export const exactNorm = s =>
     .toLowerCase()
     .trim()
     .replace(/\s+/g, ' ');
+
+export const foldLatin = s => String(s ?? '').normalize('NFD')
+  .replace(/\p{Script=Latin}\p{M}+/gu, part => part.replace(/\p{M}/gu, ''))
+  .normalize('NFC');
+
+const folded = s => exactNorm(foldLatin(s));
+const stripThe = s => /^(?:the the|the band)$/i.test(s) ? s : s.replace(/^the\s+/i, '');
+const protectedArticle = s => /^(?:the the|the band)$/.test(exactNorm(s));
+
+export function artistRelation(a, b, aliases = {}) {
+  if (aliasEqual(a, b, aliases)) return 'artist-alias';
+  if (a && b && folded(a) === folded(b)) return 'artist-accent';
+  if (protectedArticle(a) || protectedArticle(b)) return null;
+  const left = stripThe(folded(a));
+  const right = stripThe(folded(b));
+  return left && left === right ? 'artist-article' : null;
+}
+
+export function titleRelation(row, candidate) {
+  const title = folded(row.title);
+  return !!title && [candidate.title, ...(candidate.titleAliases || [])].some(t => folded(t) === title);
+}
+
+function singleArtistName(name) {
+  return !!name && !/[,，;；]|\s(?:\/|&|and|feat\.?|ft\.?|×|\+)\s/i.test(name);
+}
+
+function candidateArtistRelation(row, c, aliases) {
+  if (c.source === 'detail' && c.artistCredits?.length >= 2 && singleArtistName(row.artist)) {
+    const ordinary = /专辑|專輯|\balbum\b/i.test(c.albumType || '');
+    return c.artistCredits.length === 2 && ordinary &&
+      c.artistCredits.some(a => artistRelation(row.artist, a, aliases)) ? 'artist-two-credits' : null;
+  }
+  const direct = [c.artist, ...(c.artistAliases || [])]
+    .map(a => artistRelation(row.artist, a, aliases)).find(Boolean);
+  return direct || null;
+}
+
+function artistAbbreviation(a, b) {
+  return [[a, b], [b, a]].some(([short, full]) => {
+    const letters = String(short || '').trim();
+    const words = folded(full).split(/\s+/);
+    return /^(?:[A-Z]\.?){2,6}$/.test(letters) && words.length >= 2 &&
+      words.every(word => /^[a-z]+$/.test(word)) &&
+      words.map(word => word[0]).join('') === letters.replace(/\./g, '').toLowerCase();
+  });
+}
+
+const cleanedTitle = title => folded(title)
+  .replace(/^(?:album|专辑|專輯)\s*[:：]\s*/, '')
+  .replace(/\s*(?:\[(?:explicit|clean)\]|\((?:explicit|clean)\))$/, '');
+
+function dice(a, b) {
+  a = folded(a);
+  b = folded(b);
+  if (!a || !b) return 0;
+  if (a === b) return 1;
+  const pairs = new Map();
+  for (let i = 1; i < a.length; i++) {
+    const pair = a.slice(i - 1, i + 1);
+    pairs.set(pair, (pairs.get(pair) || 0) + 1);
+  }
+  let shared = 0;
+  for (let i = 1; i < b.length; i++) {
+    const pair = b.slice(i - 1, i + 1);
+    const count = pairs.get(pair) || 0;
+    if (!count) continue;
+    shared++;
+    pairs.set(pair, count - 1);
+  }
+  return shared ? 2 * shared / (a.length + b.length - 2) : 0;
+}
+
+export function retrievalScore(row, c, aliases = {}) {
+  const t = titleRelation(row, c) ? 1 : Math.max(dice(row.title, c.title),
+    cleanedTitle(row.title) === cleanedTitle(c.title) ? 0.8 : 0);
+  const a = candidateArtistRelation(row, c, aliases) ? 1 : Math.max(dice(row.artist, c.artist),
+    artistAbbreviation(row.artist, c.artist) ? 0.8 : 0);
+  return 0.55 * t + 0.45 * a + (row.year && c.year ? (row.year === c.year ? 0.04 : -0.04) : 0);
+}
 
 const CJK_CHAR = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
 const PURE_LATIN = /^[A-Za-z0-9'’.\- ]+$/;
@@ -416,13 +499,32 @@ const mediumPatterns = [
 export const mediumTags = s => mediumPatterns.filter(([, re]) => re.test(String(s || ''))).map(([k]) => k);
 
 const prohibitedType = /单曲|單曲|视频|視頻|选集|選集|精选|精選|现场|現場|演唱会|演唱會|\b(?:single|ep|video|compilation|live)\b/i;
+const versionConflictFor = (row, c) =>
+  versionTags(row.title + ' ' + (row.edition || '')) !== versionTags(c.title + ' ' + (c.edition || '')) ||
+  mediumTags(row.edition).some(m => !mediumTags(c.edition).includes(m));
+
+function clearlyDifferent(row, c) {
+  return !!(row.year && c.year && row.year !== c.year) ||
+    versionConflictFor(row, c) || prohibitedType.test(c.albumType || '') || !!c.editionWarning;
+}
+
+export function hasMaterialRival(row, anchor, rival, aliases = {}) {
+  if (anchor.id === rival.id || clearlyDifferent(row, rival) || !titleRelation(row, rival)) return false;
+  const related = candidateArtistRelation(row, rival, aliases) ||
+    String(rival.artist || '').split(/\s+\/\s+/).some(name => artistRelation(row.artist, name, aliases));
+  if (!related && (rival.artist || rival.source !== 'search-card')) return false;
+  if (rival.year === row.year || rival.source !== 'search-card') return true;
+  const candidateCount = ratingEvidence(rival).count;
+  const anchorCount = ratingEvidence(anchor).count;
+  return candidateCount === null || anchorCount === null || candidateCount > anchorCount;
+}
 
 // One hard gate shared by ordinary and popularity selection; ranking is separate.
 export function isSafeAutoIdentity(
   row,
   c,
   { titleExact, artistExact, versionConflict, yearConflict, unknownYear, albumTypeKnown },
-  { allowTruncated = false } = {}
+  { allowTruncated = true } = {}
 ) {
   return !!(
     titleExact &&
@@ -443,15 +545,12 @@ export function isSafeAutoIdentity(
 }
 
 export function score(row, c, aliases = {}) {
-  const titleExact = [c.title, ...(c.titleAliases || [])].some(t => exactNorm(t) && exactNorm(t) === exactNorm(row.title));
-  const artistExact = [c.artist, ...(c.artistAliases || [])].some(a => aliasEqual(row.artist, a, aliases));
+  const titleExact = titleRelation(row, c);
+  const artistEvidence = candidateArtistRelation(row, c, aliases);
+  const artistExact = !!artistEvidence;
   const t = titleExact ? 1 : Math.max(0, ...[c.title, ...(c.titleAliases || [])].map(s => similarity(row.title, s)));
   const a = artistExact ? 1 : similarity(row.artist, c.artist);
-  const inputV = versionTags(`${row.title} ${row.edition}`);
-  const candidateV = versionTags(`${c.title} ${c.edition || ''}`);
-  const requestedMedium = mediumTags(row.edition);
-  const mediumConflict = requestedMedium.some(m => !mediumTags(c.edition).includes(m));
-  const versionConflict = inputV !== candidateV || mediumConflict;
+  const versionConflict = versionConflictFor(row, c);
   const yearConflict = !!(row.year && c.year && row.year !== c.year);
   const unknownYear = !/^(?:19|20)\d{2}$/.test(String(c.year || ''));
   const albumTypeKnown = c.source !== 'detail' || !!c.albumType;
@@ -465,7 +564,7 @@ export function score(row, c, aliases = {}) {
   if (!c.edition || !albumTypeKnown) reasons.push('候选版本信息缺失');
   if (editionWarning) reasons.push('简介或曲目提示可能存在不同版本');
   if (row.url) reasons.push('指定链接需人工确认');
-  if (c.retrievalTruncated) reasons.push('候选截断：请人工审核');
+  if (c.retrievalTruncated) reasons.push('搜索页仅覆盖已观察到的候选');
   if (c.source !== 'detail' && c.source !== 'public-fixture') reasons.push('未核对详情');
 
   const scoreValue = Math.max(0, Math.round(100 * (0.55 * t + 0.45 * a) - (versionConflict ? 30 : 0) - (yearConflict ? 20 : 0)));
@@ -478,47 +577,171 @@ export function score(row, c, aliases = {}) {
     score: scoreValue,
     rankScore: Math.max(scoreValue, reviewHint ? 85 : 0),
     eligible: isSafeAutoIdentity(row, c, flags),
-    groupEligible: isSafeAutoIdentity(row, c, flags, { allowTruncated: true }),
+    artistEvidence,
+    titleExact,
+    identityCompatible: !clearlyDifferent(row, c),
     reasons,
   };
 }
 
+function trackTitleText(title) {
+  return exactNorm(String(title ?? '').replace(/\t\s*\d{1,2}:\d{2}\s*$/, ''))
+    .replace(/\s*(?:\((?:feat(?:uring)?|ft)\.?\s+[^()]+\)|\[(?:feat(?:uring)?|ft)\.?\s+[^\[\]]+\])$/, '').trim();
+}
+
+const trackTitleKey = title => trackTitleText(title).replace(/[\p{P}\s]+/gu, '');
+const publisherKey = name => exactNorm(name).replace(/\s+(?:records|recordings)$/, '');
+const sameReleaseDay = (a, b) => !!a.releaseDate && a.releaseDate === b.releaseDate;
+const samePublisher = (a, b) => !!publisherKey(a.publisher) && publisherKey(a.publisher) === publisherKey(b.publisher);
+const trackVariants = s => (s.match(/\b(?:acoustic|instrumental|demo|clean|explicit|radio edit|extended|alternate|mono|stereo|re-recorded)\b/gi) || [])
+  .map(tag => tag.toLowerCase()).sort().join(',');
+
+function comparableTrackTitles(a, b, left, right) {
+  const x = trackTitleText(a);
+  const y = trackTitleText(b);
+  if (versionTags(x) !== versionTags(y) || trackVariants(x) !== trackVariants(y)) return false;
+  const xKey = trackTitleKey(x);
+  const yKey = trackTitleKey(y);
+  const i = xKey.split('').findIndex((ch, j) => ch !== yKey[j]);
+  if (xKey.length >= 8 && xKey.length === yKey.length && i >= 0 && i + 1 < xKey.length &&
+      xKey[i] === yKey[i + 1] && xKey[i + 1] === yKey[i] && xKey.slice(i + 2) === yKey.slice(i + 2)) return true;
+  const yWords = y.match(/\p{L}{5,}/gu) || [];
+  return samePublisher(left, right) && (x.match(/\p{L}{5,}/gu) || []).some(word => yWords.includes(word));
+}
+
+function ungroupedAlbum(peers, aliases) {
+  const [first] = peers;
+  if (!peers.every(c => c.source === 'detail' && c.eligible && !c.versionGroup && !c.searchUnresolved &&
+      c.groupComplete !== false && c.year === first.year && /专辑|專輯|\balbum\b/i.test(c.albumType) &&
+      exactNorm(c.title) === exactNorm(first.title) && artistRelation(first.artist, c.artist, aliases))) return null;
+
+  const evidence = peers.map(candidate => ({
+    candidate,
+    titles: Array.isArray(candidate.trackTitles) ? candidate.trackTitles.map(trackTitleKey) : null,
+  }));
+  const base = evidence.filter(e => e.titles?.length && e.titles.every(Boolean)).sort((a, b) => a.titles.length - b.titles.length)[0];
+  if (!base) return null;
+  const basePeers = [];
+  let absentTrackList = false;
+  let minorDifference = false;
+  for (const {candidate, titles} of evidence) {
+    if (!titles?.length) {
+      if (candidate.trackListState !== 'absent' || ratingEvidence(candidate).state !== 'low-or-none' ||
+          !sameReleaseDay(base.candidate, candidate) || !samePublisher(base.candidate, candidate)) return null;
+      absentTrackList = true;
+      basePeers.push(candidate);
+      continue;
+    }
+    const differences = base.titles.map((title, i) => title === titles[i] ? -1 : i).filter(i => i >= 0);
+    if (titles.length > base.titles.length && differences.length === 0 && titles.every(Boolean)) continue;
+    const [firstDifference] = differences;
+    const minorTitleDifference = differences.length === 1 && titles.length >= 9 &&
+      sameReleaseDay(base.candidate, candidate) &&
+      comparableTrackTitles(base.candidate.trackTitles[firstDifference], candidate.trackTitles[firstDifference], base.candidate, candidate);
+    if (titles.length !== base.titles.length || (differences.length && !minorTitleDifference)) {
+      return {conflict: '曲目数量或顺序有实质差异，请核对发行版本'};
+    }
+    minorDifference ||= differences.length > 0;
+    basePeers.push(candidate);
+  }
+  const notes = ['已核对 ' + base.titles.length + ' 首曲目及顺序'];
+  if (minorDifference) notes.push('单处曲名差异由发行资料及其余曲序佐证');
+  if (absentTrackList) notes.push('未列曲目的候选已核对发行日与厂牌');
+  if (basePeers.length < peers.length) notes.push('有尾部加曲的候选保留供复核');
+  return {peers: basePeers, reason: notes.join('，')};
+}
+
+function mixedGroupAlbumReason(peers, aliases) {
+  const group = peers.find(c => c.versionGroup)?.versionGroup;
+  const outside = peers.filter(c => !c.versionGroup);
+  if (!group || !outside.length || peers.some(c => c.groupConflict || c.searchUnresolved ||
+      c.groupComplete === false || (c.versionGroup && c.versionGroup !== group))) return '';
+
+  const verified = peers.filter(c => c.source === 'detail' && c.eligible &&
+    /专辑|專輯|\balbum\b/i.test(c.albumType) && c.trackListState === 'complete' &&
+    Array.isArray(c.trackTitles) && c.trackTitles.length);
+  if (!outside.every(c => verified.includes(c))) return '';
+
+  const reference = verified.find(candidate => {
+    if (candidate.versionGroup !== group || candidate.groupComplete !== true) return false;
+    const tracks = candidate.trackTitles.map(trackTitleKey);
+    if (tracks.some(title => !title)) return false;
+    return outside.every(rival => {
+      if (exactNorm(candidate.title) !== exactNorm(rival.title) || !artistRelation(candidate.artist, rival.artist, aliases) ||
+          !sameReleaseDay(candidate, rival) || !samePublisher(candidate, rival)) return false;
+      const missing = tracks.length - rival.trackTitles.length;
+      // A well corroborated shorter listing can omit the original album's final track.
+      return (missing === 0 || (missing === 1 && rival.trackTitles.length >= 9)) &&
+        rival.trackTitles.every((title, index) => trackTitleKey(title) === tracks[index]);
+    });
+  });
+  if (!reference) return '';
+  const shorter = outside.some(rival => rival.trackTitles.length < reference.trackTitles.length);
+  return '已核对组外条目的发行日、厂牌及曲序' + (shorter ? '，组外曲目表少列末尾一首' : '，曲目一致');
+}
+
 export function match(row, candidates, aliases = {}) {
   const seen = new Set();
-  const pop = c => c.groupRatingCount ?? c.ratingCount ?? -1;
+  const pop = c => ratingEvidence(c).count ?? -1;
   const sorted = candidates
     .filter(c => c.id && subjectId(c.url) === c.id && !seen.has(c.id) && seen.add(c.id))
     .map(c => score(row, c, aliases))
     .sort((a, b) => b.rankScore - a.rankScore || b.score - a.score || pop(b) - pop(a));
-  const [best, next] = sorted;
-  const requiresReview = !/^(?:19|20)\d{2}$/.test(String(row.year || '')) || !!String(row.edition || '').trim();
-  const canonical = requiresReview ? null : canonicalPick(row, sorted, exactNorm, aliasEqual, aliases);
-  if (canonical) {
-    return {
-      candidates: [sorted.find(c => c.id === canonical.id), ...sorted.filter(c => c.id !== canonical.id)],
-      selected: canonical.id,
-      searchState: 'preselected',
-      recommendation: canonical.reason,
-    };
+  const decision = (searchState, code, message, candidate = null, display = sorted) => ({
+    candidates: candidate ? [candidate, ...display.filter(c => c.id !== candidate.id)] : display,
+    selected: searchState === 'preselected' ? candidate.id : null,
+    suggestedId: searchState === 'suggested' ? candidate.id : null,
+    searchState,
+    recommendation: message,
+    decisionReasons: [{ code, message }],
+  });
+  if (!sorted.length) return decision('no-result', 'no-candidates', '已检查的搜索结果中无可用候选');
+  if (row.parseIssue || row.url || !/^(?:19|20)\d{2}$/.test(String(row.year || '')) || String(row.edition || '').trim()) {
+    return decision('review', 'manual-input', '请人工核对输入指定的链接、年份或版本要求');
   }
-  const auto = !!(
-    !requiresReview &&
-    best?.eligible &&
-    !sorted.some(c => c.groupConflict || (c.versionGroup && c.rankScore >= 70)) &&
-    best.score >= 98 &&
-    (!next || best.score - next.rankScore >= 12) &&
-    !row.parseIssue
-  );
-  return {
-    candidates: sorted,
-    selected: auto ? best.id : null,
-    searchState: auto ? 'preselected' : sorted.length ? 'review' : 'no-result',
-    recommendation: auto
-      ? '身份与版本精确匹配'
-      : requiresReview
-        ? '缺少年份或含显式版本要求：请人工确认'
-        : '',
-  };
+  const sameTier = sorted.filter(c => c.identityCompatible && c.titleExact && c.artistEvidence && c.year === row.year);
+  const solo = sameTier.some(c => c.artistEvidence !== 'artist-two-credits' &&
+    (!c.artistCredits?.length || c.artistCredits.length === 1) && singleArtistName(c.artist));
+  const anchor = sameTier.find(c => c.eligible && !(solo && c.artistEvidence === 'artist-two-credits'));
+  if (anchor) {
+    if (anchor.groupConflict || anchor.searchUnresolved) {
+      return decision('review', 'unresolved-search', '仍有未核实版本，请人工核对', anchor);
+    }
+    const rivals = sorted.filter(c => hasMaterialRival(row, anchor, c, aliases));
+    if (!rivals.length) {
+      const message = anchor.artistEvidence === 'artist-two-credits'
+        ? '标题与年份精确命中，原生双表演者署名包含目标艺人'
+        : '身份与版本精确匹配';
+      return decision('preselected', anchor.artistEvidence, message, anchor);
+    }
+    if (rivals.some(c => c.year !== row.year || c.source === 'search-card' || !c.albumType || !c.edition)) {
+      return decision('review', 'unverified-rival', '仍有同层竞争条目的身份或版型待核实', anchor);
+    }
+    const pool = [anchor, ...rivals].filter(c => !(solo && c.artistEvidence === 'artist-two-credits'));
+    if (pool.length === 1) return decision('preselected', anchor.artistEvidence, '同年单艺人精确匹配条目优先', anchor);
+    const album = ungroupedAlbum(pool, aliases);
+    if (album?.conflict) return decision('review', 'album-track-conflict', album.conflict, anchor);
+    if (album?.peers.length === 1) return decision('preselected', 'album-standard-tracks', album.reason, album.peers[0]);
+    const picked = canonicalPick(album?.peers ?? pool, {albumReason: album?.reason ?? mixedGroupAlbumReason(pool, aliases)});
+    if (picked.candidate?.eligible) return decision('preselected', picked.code, picked.reason, picked.candidate);
+    if (picked.candidate?.source === 'version-summary') {
+      return { ...decision('review', 'verify-winner', '已找到同层代表候选，须读取详情', picked.candidate), detailId: picked.candidate.id };
+    }
+    const display = picked.code === 'ratings-low'
+      ? [...pool].sort((a, b) => (b.listenedCount ?? -1) - (a.listenedCount ?? -1))
+          .concat(sorted.filter(c => !pool.includes(c)))
+      : sorted;
+    return decision('review', picked.code, picked.reason, null, display);
+  }
+  const suggestions = sorted.filter(c => c.source === 'detail' && c.identityCompatible && !c.groupConflict &&
+    !c.searchUnresolved &&
+    (c.titleExact && (c.artistEvidence || relatedArtist(row.artist, c.artist) || artistAbbreviation(row.artist, c.artist)) ||
+      c.artistEvidence && String(row.title || '').includes('+') === String(c.title || '').includes('+') &&
+        (cleanedTitle(row.title) === cleanedTitle(c.title) || titleCore(row.title) === titleCore(c.title) || c.score >= 88)));
+  if (suggestions.length === 1 && !sorted.some(c => hasMaterialRival(row, suggestions[0], c, aliases))) {
+    return decision('suggested', 'weak-evidence', '候选部分字段仍需核对，可手动采纳', suggestions[0]);
+  }
+  return decision('review', 'identity-review', '候选身份或发行资料需人工核对');
 }
 
 // Freeze metadata as observed/approved, not popularity or changing cover information.

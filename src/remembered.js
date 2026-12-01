@@ -1,7 +1,7 @@
 // User-approved local link hints, not a cache of current Douban facts.
 // Exact source identity only. No fuzzy matching, rank, alias expansion, or network in this module.
 import { subjectId, subjectUrl, match, freezeIdentity } from './core.js';
-import { getCache, putCache, MATCHER_VERSION } from './store.js';
+import { cacheKey, getCache, putCache, MATCHER_VERSION } from './store.js';
 
 const literal = x => String(x ?? '').normalize('NFC').trim();
 
@@ -101,10 +101,15 @@ export function historicalReview(row, hint, aliases = {}) {
   };
 }
 
-export async function resolveCandidates(state, row, adapter, { historicalPreview = false, forceFreshSearch = false } = {}) {
-  let items = state.mode === 'live' && !row.url && !forceFreshSearch ? getCache(state, row) : null;
+export async function resolveCandidates(state, row, adapter, {
+  historicalPreview = false, forceFreshSearch = false, onCheckpoint,
+} = {}) {
+  const key = cacheKey(row, state.aliases);
+  const saved = row.searchCheckpoint;
+  const checkpoint = !forceFreshSearch && saved?.key === key && saved?.version === MATCHER_VERSION ? saved.cursor : null;
+  let items = state.mode === 'live' && !row.url && !forceFreshSearch && !checkpoint ? getCache(state, row) : null;
   const hint =
-    state.mode === 'live' && !forceFreshSearch && !row.ignoreRemembered && !row.url && (!items || !items.length)
+    state.mode === 'live' && !forceFreshSearch && !checkpoint && !row.ignoreRemembered && !row.url && (!items || !items.length)
       ? rememberedHint(state.remembered, row)
       : null;
   if (historicalPreview && hint && !row.url) {
@@ -113,10 +118,13 @@ export async function resolveCandidates(state, row, adapter, { historicalPreview
   }
   if (state.mode === 'live' && (row.url || hint)) return reviewLink(row, hint, adapter, state.aliases);
   if (!items) {
-    items = await adapter.search(row);
+    items = await adapter.search(row, {
+      aliases: state.aliases, checkpoint,
+      onCheckpoint: onCheckpoint && (cursor => onCheckpoint({ key, version: MATCHER_VERSION, cursor })),
+    });
     if (state.mode === 'live') putCache(state, row, items);
   }
-  return { ...match(row, items, state.aliases), reusedHint: false };
+  return { ...match(row, items, state.aliases), reusedHint: false, searchTrace: items.trace || [] };
 }
 
 // Import only historical link hints from a local backup. Never restore execution, budgets or credentials.

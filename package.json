@@ -1,6 +1,6 @@
 {
   "name": "doulist-studio",
-  "version": "0.1.8",
+  "version": "0.2.0",
   "description": "Local-first Douban Music doulist matching, archival review, and recoverable queue extension (MV3).",
   "private": true,
   "type": "module",

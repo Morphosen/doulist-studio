@@ -1,5 +1,6 @@
 import { SilentGate } from './silent.js';
-import { subjectId, subjectUrl, listUrl, assertIdentity, norm, exactNorm, aliasEqual } from './core.js';
+import { subjectId, subjectUrl, listUrl, musicSearchUrl, assertIdentity, exactNorm, artistRelation, foldLatin,
+  retrievalScore, hasMaterialRival, match } from './core.js';
 
 export const wait = ms => new Promise(r => setTimeout(r, ms));
 
@@ -60,6 +61,10 @@ export function inspectPage(op, args = {}) {
     const t = trim(s).replace(/[,，]/g, '');
     return /^\d+$/.test(t) && Number.isSafeInteger(Number(t)) ? Number(t) : null;
   };
+  const rating = (text, n = count(trim(text).match(/([\d,，]+)\s*人\s*评价/)?.[1])) => ({
+    ratingCount: n,
+    ratingState: n !== null ? 'exact' : /暂无评分|评价人数不足|无人评价/.test(text || '') ? 'low-or-none' : 'missing',
+  });
   const groupOf = u => {
     try {
       const x = new URL(u, location.href);
@@ -131,6 +136,7 @@ export function inspectPage(op, args = {}) {
       : auth.loggedIn && (!args.ownerLabel || !auth.accountLabel || auth.accountLabel === args.ownerLabel));
 
   const responseStatus = globalThis.performance?.getEntriesByType?.('navigation')?.[0]?.responseStatus;
+  const waiting = () => ({ waiting: true, responseStatus });
   if (
     responseStatus === 403 ||
     responseStatus === 429 ||
@@ -138,7 +144,7 @@ export function inspectPage(op, args = {}) {
     qa('input[name*=captcha],#captcha_image,iframe[src*=captcha]').some(visible) ||
     /^(访问异常|安全验证|禁止访问|403 Forbidden|Too Many Requests)/i.test(document.title)
   ) {
-    return fail('访问限制或验证码：请停止自动访问', 'restricted', diagInfo({ title: trim(document.title).slice(0, 40) }));
+    return fail('访问限制或验证码：请停止自动访问', 'restricted', diagInfo({ responseStatus }));
   }
   if (/login/i.test(location.pathname) || /^(登录豆瓣|豆瓣登录)/.test(document.title) || location.hostname === 'accounts.douban.com') {
     return fail('需要登录豆瓣，请正常登录后手动恢复', 'login', diagInfo({ title: trim(document.title).slice(0, 40) }));
@@ -183,25 +189,24 @@ export function inspectPage(op, args = {}) {
       if (!cardId || ids.has(cardId)) continue;
       ids.add(cardId);
       const titleNode = q('.title a, a.title-text, h3 a', card);
-      const metaNode = q('.meta.abstract, .abstract, .pl, .info', card);
+      const metaNode = q('.meta.abstract, .abstract', card) || q('.info, .pl', card);
       const rawCardText = trim(card.innerText || card.textContent);
-      const ratingMatch = rawCardText.match(/([\d,，]+)\s*人评价/);
       cardList.push({
         id: cardId,
         title: trim(titleNode?.textContent) || linkText,
         meta: trim(metaNode?.textContent),
-        ratingCount: ratingMatch ? count(ratingMatch[1]) : null,
+        ...rating(rawCardText),
       });
     }
     if (ids.size) {
       const list = [...ids];
-      const truncated = list.length > 6 || !!q('.paginator .next a[href],.pagination .next a[href]');
-      return { ids: list.slice(0, truncated ? 4 : 6), cards: cardList.slice(0, 15), truncated };
+      const truncated = list.length > 60 || !!q('.paginator .next a[href],.pagination .next a[href]');
+      return { ids: list.slice(0, 60), cards: cardList.slice(0, 60), truncated };
     }
     if (/没有找到|没有相关|无搜索结果|暂无搜索结果/.test(q('#content,#root')?.innerText || '')) {
       return { ids: [], empty: true };
     }
-    return { waiting: true };
+    return waiting();
   }
 
   if (op === 'versions') {
@@ -210,7 +215,7 @@ export function inspectPage(op, args = {}) {
     }
     const root = q('#content');
     const heading = q('h1', root || document);
-    if (!root || !heading || !/的全部版本/.test(heading.textContent)) return { waiting: true };
+    if (!root || !heading || !/的全部版本/.test(heading.textContent)) return waiting();
     const listRoot = q('.article', root) || root;
     const byId = new Map();
     let ambiguous = false;
@@ -220,34 +225,35 @@ export function inspectPage(op, args = {}) {
       // Discover a self-contained record, never attribute a neighboring item's count.
       let card = a.parentElement;
       let meta = '';
-      let ratingCount = null;
-      let found = false;
+      let evidence = rating('');
+      let record = null;
       while (card && card !== listRoot) {
         const cardIds = new Set(qa('a[href]', card).map(x => idOf(x.href)).filter(Boolean));
         if (cardIds.size !== 1 || !cardIds.has(id)) break;
         const t = trim(card.innerText || card.textContent);
-        const m = t.match(/([\d,，]+)\s*人评价/);
         const line = t
           .split(/\n/)
           .map(trim)
-          .find(x => /\s\/\s/.test(x) && /\s\/\s*(?:19|20)\d{2}/.test(x));
-        if (line && (m || /暂无评分|无人评价|评价人数不足/.test(t))) {
+          .find(x => x.split(/\s+\/\s+/).some((part, i) => i > 0 && /^(?:19|20)\d{2}/.test(part)));
+        if (line) {
           meta = line;
-          ratingCount = m ? count(m[1]) : null;
-          found = true;
-          break;
+          evidence = rating(t);
+          record = card;
+          if (evidence.ratingState !== 'missing') break;
         }
         card = card.parentElement;
       }
-      if (!found) {
+      if (!record) {
         ambiguous = true;
         continue;
       }
+      card = record;
       const parts = meta.split(/\s+\/\s+/);
       const titleParts = trim(a.textContent).split(/\s+\/\s+/);
       const title = titleParts.shift();
-      const artist = parts[0];
-      const year = parts[1]?.match(/(?:19|20)\d{2}/)?.[0] || '';
+      const dateIdx = parts.findIndex((part, i) => i > 0 && /^(?:19|20)\d{2}/.test(part));
+      const artist = parts.slice(0, dateIdx).join(' / ');
+      const year = parts[dateIdx]?.slice(0, 4) || '';
       if (!title || !artist || !year) {
         ambiguous = true;
         continue;
@@ -267,10 +273,10 @@ export function inspectPage(op, args = {}) {
         titleAliases: titleParts,
         artist,
         year,
-        albumType: parts[2] || '',
-        edition: parts.slice(2).join(' / '),
-        ratingCount,
-        groupRatingCount: ratingCount,
+        albumType: parts[dateIdx + 1] || '',
+        edition: parts.slice(dateIdx + 1).join(' / '),
+        ...evidence,
+        groupRatingCount: evidence.ratingCount,
         versionGroup: args.group,
         source: 'version-summary',
         coverUrl: coverOf(coverEl?.src),
@@ -297,8 +303,9 @@ export function inspectPage(op, args = {}) {
     }
     const info = q('#info');
     const h = q('#wrapper h1,#content h1,h1');
-    if (!info || !h) return { waiting: true };
+    if (!info || !h) return waiting();
     const fields = {};
+    const artistCredits = [];
     let key = '';
     // Walk DOM in order so nested <span><span class="pl">表演者: <a>...</a></span></span> without <br> never leaks or drops keys.
     const walk = node => {
@@ -314,12 +321,19 @@ export function inspectPage(op, args = {}) {
             if (m) {
               key = trim(m[1]);
               fields[key] = (fields[key] ? fields[key] + ' ' : '') + trim(m[2]);
+              if (key === '表演者') {
+                artistCredits.push(...qa('a[href]', node).map(a => trim(a.textContent)).filter(Boolean));
+              }
               return;
             }
             key = raw.replace(/[:：]$/, '');
             fields[key] ??= '';
             return;
           }
+        }
+        if (key === '表演者' && node.nodeName === 'A' && node.getAttribute('href') !== null) {
+          const credit = trim(node.textContent);
+          if (credit) artistCredits.push(credit);
         }
         for (const child of node.childNodes) walk(child);
         return;
@@ -353,8 +367,36 @@ export function inspectPage(op, args = {}) {
     ];
     const versionGroup = groups.length === 1 ? groups[0] : null;
     const marks = q('#interest_sectl');
+    const release = clean('发行时间');
+    const fullDate = release.match(/^((?:19|20)\d{2})-(\d{1,2})-(\d{1,2})$/);
+    let releaseDate = '';
+    if (fullDate) {
+      const [, y, m, d] = fullDate;
+      const iso = [y, m.padStart(2, '0'), d.padStart(2, '0')].join('-');
+      const parsed = new Date(iso + 'T00:00:00Z');
+      if (Number.isFinite(parsed.getTime()) && parsed.toISOString().startsWith(iso)) releaseDate = iso;
+    }
+
+    // Use the numbered track rows and omit disc captions. A partial or ambiguous list is unknown.
+    const trackBlock = q('.track-list') || q('#tracklist');
+    const trackLists = trackBlock ? qa('.track-items', trackBlock) : [];
+    const trackTitles = [];
+    let completeTracks = trackLists.length === 1 && !qa('a, button', trackBlock).some(node =>
+      /展开|显示全部|更多曲目|\b(?:show|view)\s+(?:all|more)\b/i.test(trim(node.textContent)));
+    if (completeTracks) {
+      for (const node of qa('li', trackLists[0])) {
+        const trackTitle = trim(node.textContent);
+        const order = trim(node.getAttribute('data-track-order'));
+        if (!order && /^(?:(?:disc|disk|cd)\s*\d+\b|第\s*\d+\s*[碟盘盤]|side\s+[a-z\d]\s*[:：]?$)/i.test(trackTitle)) continue;
+        if (!trackTitle || Number(order.match(/^(\d+)\.?$/)?.[1]) !== trackTitles.length + 1) {
+          completeTracks = false;
+          break;
+        }
+        trackTitles.push(trackTitle);
+      }
+    }
     return {
-      ratingCount,
+      ...rating(q('#interest_sectl')?.textContent || q('.rating_wrap,.rating_self,.rating_none')?.textContent, ratingCount),
       listenedCount: marks ? markCount(marks, '听过') : null,
       listeningCount: marks ? markCount(marks, '在听') : null,
       wishCount: marks ? markCount(marks, '想听') : null,
@@ -364,8 +406,13 @@ export function inspectPage(op, args = {}) {
       url: `https://music.douban.com/subject/${args.id}/`,
       title,
       artist,
+      artistCredits,
       titleAliases: clean('又名').split(/\s+\/\s+/).filter(Boolean),
-      year: clean('发行时间').match(/(?:19|20)\d{2}/)?.[0] || '',
+      year: release.match(/(?:19|20)\d{2}/)?.[0] || '',
+      releaseDate,
+      publisher: clean('出版者'),
+      trackListState: !trackBlock ? 'absent' : completeTracks && trackTitles.length ? 'complete' : 'unreadable',
+      trackTitles: completeTracks && trackTitles.length ? trackTitles : null,
       edition: [clean('专辑类型'), clean('介质')].filter(Boolean).join(' / '),
       source: 'detail',
       albumType: clean('专辑类型'),
@@ -762,29 +809,43 @@ export function pageEvidence(x) {
   );
 }
 
-function rankSearchCards(cards, row, limit) {
-  const rowTitle = norm(row.title);
-  const exactTitle = exactNorm(row.title);
-  const rowArtist = norm(row.artist);
-  const seen = new Set();
-  const scored = cards
-    .filter(c => c?.id && !seen.has(c.id) && seen.add(c.id))
-    .map((c, idx) => {
-      const cTitle = norm(c.title);
-      const cExactTitle = exactNorm(c.title);
-      const cMeta = norm(c.meta);
-      let pts = 0;
-      if (exactTitle && cExactTitle === exactTitle) pts += 45;
-      else if (rowTitle && cTitle.includes(rowTitle)) pts += 25;
-      if (aliasEqual(row.artist, c.meta?.split(/\s*\/\s*/)[0] || '')) pts += 35;
-      else if (rowArtist && (cMeta.includes(rowArtist) || cTitle.includes(rowArtist))) pts += 20;
-      if (row.year && c.meta?.includes(row.year)) pts += 12;
-      if (Number.isFinite(c.ratingCount) && c.ratingCount > 0) pts += Math.min(12, Math.log10(c.ratingCount + 1) * 2.5);
-      return { id: c.id, pts, idx };
-    });
-  scored.sort((a, b) => b.pts - a.pts || a.idx - b.idx);
-  return scored.slice(0, limit).map(x => x.id);
+function searchCard(card) {
+  const fullTitle = String(card.title || '').trim();
+  const titleParts = fullTitle.split(/\s+\/\s+/).filter(Boolean);
+  const latin = /\p{Script=Latin}/u;
+  const eastAsian = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
+  // A title can carry several translations. Keep compound titles in the same script intact.
+  const translatedTitle = titleParts.length > 2 &&
+    titleParts.filter(part => latin.test(part)).length === 1 &&
+    titleParts.every(part => latin.test(part) !== eastAsian.test(part));
+  const fields = String(card.meta || '').split(/\s+\/\s+/);
+  const date = fields.findIndex((field, i) => i > 0 && /^(?:19|20)\d{2}/.test(field.trim()));
+  return {
+    ...card,
+    url: subjectUrl(card.id),
+    source: 'search-card',
+    titleAliases: [...(card.titleAliases || []), ...(titleParts.length === 2 || translatedTitle ? titleParts : [])],
+    artist: card.artist || (date < 0 ? (/\p{L}/u.test(fields[0]) && !/人\s*评价|暂无评分/.test(fields[0]) ? fields[0] : '')
+      : fields.slice(0, date).join(' / ')),
+    year: card.year || (date < 0 ? '' : fields[date].trim().slice(0, 4)),
+    edition: card.edition || (date < 0 ? '' : fields.slice(date + 1).join(' / ')),
+  };
 }
+
+function alternateQuery(row, aliases) {
+  const original = (row.artist + ' ' + row.title).trim();
+  const accent = foldLatin(original);
+  if (accent !== original) return accent;
+  const artist = String(row.artist || '').trim();
+  const article = artist.replace(/^the\s+/i, '');
+  if (artist !== article && artistRelation(artist, article, aliases) === 'artist-article') return article + ' ' + row.title;
+  const alias = Object.keys(aliases).find(name => exactNorm(name) !== exactNorm(artist) && artistRelation(artist, name, aliases) === 'artist-alias');
+  if (alias) return alias + ' ' + row.title;
+  const title = String(row.title || '').trim();
+  return title !== original && (title.length >= 10 || title.split(/\s+/).length >= 2) ? title : null;
+}
+
+const SEARCH_NAVIGATIONS = 6;
 
 export class BrowserAdapter {
   constructor({ onStatus = () => {}, interval = 1800, traffic = null, silent = new SilentGate(), paused = () => false } = {}) {
@@ -802,22 +863,44 @@ export class BrowserAdapter {
     this.metrics = { navigationAttempts: 0 };
   }
 
-  async navigate(url) {
+  async navigate(url, { searchRead = false } = {}) {
+    if (searchRead && globalThis.navigator?.onLine === false) {
+      throw Object.assign(Error('本机离线，搜索已暂停'), {
+        code: 'offline', phase: 'search', stage: 'navigate', notSent: true, searchPaused: true,
+      });
+    }
     if (this.traffic) await this.traffic.before('navigation');
     try {
-      return await this.navigatePage(url);
+      return await this.navigatePage(url, { searchRead });
     } catch (e) {
-      if (this.traffic && !e.trafficStop) {
-        if (e.code !== 'login' && e.code !== 'not-sent' && e.code !== 'silent') {
-          await this.traffic.fault(e.message);
-        }
-        e.networkHalt = true;
-      }
+      await this.pageFault(e, { searchRead, stage: 'navigate' });
       throw e;
     }
   }
 
-  async navigatePage(url) {
+  async pageFault(error, { searchRead, stage, commit = false }) {
+    error.stage ??= stage;
+    error.phase ??= searchRead ? 'search' : commit ? 'write' : 'read';
+    error.documentId ??= this.documentId || null;
+    error.responseStatus ??= null;
+    error.commitMayHaveOccurred ??= commit && !error.notSent;
+    if (searchRead && (!error.code || error.code === 'unknown')) {
+      if (/No tab with id|tab (?:has been )?closed/i.test(error.message)) {
+        this.tab = null;
+        error.code = 'tab-closed';
+      } else if (globalThis.navigator?.onLine === false) {
+        error.code = 'offline';
+      }
+    }
+    error.code ??= 'unknown';
+    if (searchRead && ['offline', 'tab-closed', 'read-timeout'].includes(error.code)) error.searchPaused = true;
+    if (this.traffic && !error.trafficStop) {
+      if (!['login', 'not-sent', 'silent'].includes(error.code)) await this.traffic.fault(error);
+      error.networkHalt = true;
+    }
+  }
+
+  async navigatePage(url, { searchRead = false } = {}) {
     const u = new URL(url);
     if (!['https://music.douban.com', 'https://search.douban.com', 'https://www.douban.com'].includes(u.origin)) {
       throw Error('不允许的导航');
@@ -847,8 +930,11 @@ export class BrowserAdapter {
     if (this.tab !== null) {
       try {
         old = await withTimeout(chrome.tabs.get(this.tab), 4000, '读取标签页超时');
-      } catch {
+      } catch (e) {
         this.tab = null;
+        if (searchRead && /No tab with id|tab (?:has been )?closed/i.test(e.message)) {
+          throw Object.assign(Error('豆瓣辅助标签页已关闭，搜索已暂停'), { code: 'tab-closed', notSent: true });
+        }
       }
     }
 
@@ -863,6 +949,9 @@ export class BrowserAdapter {
                 t: performance.timeOrigin,
                 ready: document.readyState,
                 hasNav: !!document.querySelector('#db-global-nav'),
+                responseStatus: performance.getEntriesByType('navigation')[0]?.responseStatus,
+                restricted: /^(访问异常|安全验证|禁止访问|403 Forbidden|Too Many Requests)/i.test(document.title) ||
+                  !!document.querySelector('input[name*=captcha],#captcha_image,iframe[src*=captcha]'),
               }),
             }),
             3000,
@@ -874,7 +963,7 @@ export class BrowserAdapter {
         const ready = typeof val === 'object' && val !== null ? val.ready : 'complete';
         const hasNav = typeof val === 'object' && val !== null ? !!val.hasNav : true;
         return r?.documentId
-          ? { id: r.documentId, stamp: r.documentId, ready, hasNav }
+          ? { id: r.documentId, stamp: r.documentId, ready, hasNav, responseStatus: val?.responseStatus, restricted: val?.restricted }
           : Number.isFinite(t)
             ? { id: null, stamp: t, ready, hasNav }
             : null;
@@ -907,7 +996,9 @@ export class BrowserAdapter {
       }
 
       const start = Date.now();
-      const end = start + 25000;
+      let end = start + 25000;
+      let extendedDoc = null;
+      let lastVerifiedStamp = null;
       const matchesTarget = actual => {
         if (!actual || actual.origin !== u.origin) return false;
         if (u.origin === 'https://www.douban.com' && u.pathname === '/mine/' && /^\/people\/[^/]+\/?$/.test(actual.pathname)) {
@@ -927,14 +1018,15 @@ export class BrowserAdapter {
         );
       };
 
-      while (Date.now() < end) {
+      while (true) {
         checkPaused();
         let t;
         try {
           t = await withTimeout(chrome.tabs.get(this.tab), 4000, '读取标签页状态超时');
         } catch (e) {
           this.tab = null;
-          throw Error('豆瓣辅助标签页已关闭或无响应：' + e.message);
+          const code = /No tab with id|tab (?:has been )?closed/i.test(e.message) ? 'tab-closed' : 'unknown';
+          throw Object.assign(Error('豆瓣辅助标签页已关闭或无响应：' + e.message), { code });
         }
         let actual = null;
         try {
@@ -960,21 +1052,44 @@ export class BrowserAdapter {
           (previousStamp !== null
             ? stamp !== null && stamp.stamp !== previousStamp.stamp
             : loaded || (mineEarly && t.url !== old.url));
+        if (searchRead && freshDoc && matchesTarget(actual) && stamp?.id) {
+          lastVerifiedStamp = stamp;
+          if (stamp.restricted || [403, 429].includes(stamp.responseStatus)) {
+            throw Object.assign(Error('访问限制或验证码：请停止自动访问'), {
+              code: 'restricted', responseStatus: stamp.responseStatus, documentId: stamp.id,
+            });
+          }
+          if (extendedDoc && extendedDoc !== stamp.id) throw Error('续等期间标签页文档变化');
+        }
         const domReady = t.status === 'complete' || (stamp !== null && stamp.ready !== 'loading' && stamp.hasNav);
         if (readyCheck && freshDoc && domReady && !t.pendingUrl && matchesTarget(actual)) {
           this.documentId = (stamp || (await docStamp()))?.id || null;
           await wait(250);
           return;
         }
+        if (Date.now() >= end) {
+          if (searchRead && !extendedDoc && !t.pendingUrl && matchesTarget(actual) &&
+              lastVerifiedStamp?.id && stamp?.id === lastVerifiedStamp.id) {
+            extendedDoc = stamp.id;
+            end = Date.now() + 5000;
+            this.onStatus('页面加载较慢，正在同一文档续等');
+          } else {
+            const responseStatus = stamp?.id === lastVerifiedStamp?.id ? lastVerifiedStamp?.responseStatus : null;
+            throw Object.assign(Error('页面加载超时或未确认新文档加载，可查看本次豆瓣页面'), {
+              code: responseStatus >= 200 && responseStatus < 300 ? 'read-timeout' :
+                globalThis.navigator?.onLine === false ? 'offline' : 'unknown',
+              responseStatus, documentId: stamp?.id,
+            });
+          }
+        }
         await wait(250);
       }
-      throw Error('页面加载超时或未确认新文档加载（可点「查看豆瓣页」检查页面状态）');
     } finally {
       if (old) chrome.tabs.onUpdated.removeListener(listener);
     }
   }
 
-  async op(name, args = {}, timeout = 9000) {
+  async op(name, args = {}, timeout = 9000, { searchRead = false } = {}) {
     const kind = name === 'open-dialog' ? 'dialog' : name === 'dialog' && args.commit ? 'commit' : null;
     if (kind) this.silent.check(this.owner, args.target);
     if (kind && this.traffic) await this.traffic.before(kind);
@@ -985,20 +1100,18 @@ export class BrowserAdapter {
       if (kind === 'commit') this.silent.consume(this.owner, args.target);
     }
     try {
-      return await this.inspect(name, args, timeout);
+      return await this.inspect(name, args, timeout, { searchRead });
     } catch (e) {
-      if (this.traffic && !e.trafficStop) {
-        if (e.code !== 'login' && e.code !== 'not-sent' && e.code !== 'silent') {
-          await this.traffic.fault(e.message);
-        }
-        e.networkHalt = true;
-      }
+      await this.pageFault(e, { searchRead, stage: name, commit: !!args.commit });
       throw e;
     }
   }
 
-  async inspect(name, args = {}, timeout = 9000) {
-    const end = Date.now() + timeout;
+  async inspect(name, args = {}, timeout = 9000, { searchRead = false } = {}) {
+    let end = Date.now() + timeout;
+    let extended = false;
+    let responseStatus = null;
+    const documentId = this.documentId || null;
     const mutating = name === 'open-dialog' || (name === 'dialog' && args.commit);
     const stage =
       name === 'dialog' && args.commit
@@ -1008,7 +1121,7 @@ export class BrowserAdapter {
           : name === 'open-dialog'
             ? '打开原生弹窗'
             : '读取页面';
-    while (Date.now() < end) {
+    while (true) {
       if (!mutating && this.paused?.()) {
         throw Object.assign(Error('已暂停页面读取'), { code: 'not-sent', notSent: true, trafficStop: true });
       }
@@ -1027,11 +1140,18 @@ export class BrowserAdapter {
             Math.max(0, end - Date.now())
           );
         });
-        out = (await Promise.race([exec, deadline]))[0]?.result;
+        const result = (await Promise.race([exec, deadline]))[0];
+        out = result?.result;
+        if (searchRead && out?.waiting && documentId && result?.documentId === documentId) {
+          responseStatus = out.responseStatus;
+        }
       } catch (e) {
         const error = `${stage}：${e.message}`;
-        this.lastDiagnostic = { at: new Date().toISOString(), op: name, code: e.code || 'script', error, commit: !!args.commit };
-        throw Error(error);
+        const code = searchRead && /No tab with id|tab (?:has been )?closed/i.test(e.message) ? 'tab-closed'
+          : searchRead && globalThis.navigator?.onLine === false ? 'offline' : e.code || 'script';
+        if (code === 'tab-closed') this.tab = null;
+        this.lastDiagnostic = { at: new Date().toISOString(), op: name, code, error, commit: !!args.commit };
+        throw Object.assign(Error(error), { code, documentId, responseStatus: null });
       } finally {
         clearTimeout(timer);
       }
@@ -1047,6 +1167,7 @@ export class BrowserAdapter {
         throw Object.assign(Error(out.error), {
           code: out.code,
           diagnostic: out.diag || null,
+          responseStatus: out.diag?.responseStatus,
           notSent: out.code === 'not-sent' || out.code === 'silent',
           networkHalt: out.code === 'silent',
         });
@@ -1055,90 +1176,177 @@ export class BrowserAdapter {
         if (out.diag) this.lastDiagnostic = { at: new Date().toISOString(), op: name, code: 'unrecognized', diag: out.diag };
         return out;
       }
-      if (mutating) break;
+      if (mutating || Date.now() >= end) {
+        if (searchRead && !extended && responseStatus >= 200 && responseStatus < 300) {
+          extended = true;
+          end = Date.now() + 5000;
+          this.onStatus('页面内容较慢，正在同一文档续等');
+        } else {
+          break;
+        }
+      }
       await wait(Math.min(350, Math.max(0, end - Date.now())));
     }
     const error = mutating ? `${stage}结果未确认，禁止再次点击` : `${stage}超时`;
-    this.lastDiagnostic = { at: new Date().toISOString(), op: name, code: 'no-result', error, commit: !!args.commit };
-    throw Error(error);
+    const code = searchRead && globalThis.navigator?.onLine === false ? 'offline'
+      : searchRead && responseStatus >= 200 && responseStatus < 300 ? 'read-timeout' : 'no-result';
+    this.lastDiagnostic = { at: new Date().toISOString(), op: name, code, error, commit: !!args.commit };
+    throw Object.assign(Error(error), { code, documentId, responseStatus });
   }
 
-  async detail(url) {
+  async detail(url, options) {
     const id = subjectId(url);
     if (!id) throw Error('必须是豆瓣音乐条目 HTTPS URL');
-    await this.navigate(subjectUrl(id));
-    return this.op('detail', { id }, 12000);
+    await this.navigate(subjectUrl(id), options);
+    return this.op('detail', { id }, 12000, options);
   }
 
-  async search(row) {
-    const url =
-      'https://search.douban.com/music/subject_search?search_text=' +
-      encodeURIComponent(`${row.artist} ${row.title}`) +
-      '&cat=1003';
-    await this.navigate(url);
-    const s = await this.op('search', { query: `${row.artist} ${row.title}` }, 16000);
-    const items = new Map();
-    const groups = new Set();
-
-    const merge = d => {
-      const prev = items.get(d.id);
-      const groupConflict = !!(
-        prev?.groupConflict ||
-        d.groupConflict ||
-        (prev?.versionGroup && d.versionGroup && prev.versionGroup !== d.versionGroup)
-      );
-      items.set(d.id, {
-        ...prev,
-        ...d,
-        groupConflict,
-        groupRatingCount: prev?.groupRatingCount ?? d.groupRatingCount,
-        groupComplete: d.groupComplete ?? prev?.groupComplete,
-        retrievalTruncated: s.truncated,
+  async search(row, { aliases = {}, checkpoint, onCheckpoint = async () => {} } = {}) {
+    const options = { searchRead: true };
+    const queries = [...(checkpoint?.queries || [])];
+    const items = new Map((checkpoint?.items || []).map(c => [c.id, c]));
+    const groups = new Set(checkpoint?.groups || []);
+    const trace = [...(checkpoint?.trace || [])];
+    let navigations = checkpoint?.navigations || 0;
+    let retryUsed = !!checkpoint?.retryUsed;
+    const save = async () => onCheckpoint({
+      queries: [...queries], items: [...items.values()], groups: [...groups],
+      trace: [...trace], navigations, retryUsed,
+    });
+    const read = async (stage, action, apply) => {
+      while (navigations < SEARCH_NAVIGATIONS) {
+        navigations++;
+        await save();
+        let response;
+        try {
+          response = await action();
+        } catch (e) {
+          if (e.notSent) navigations--;
+          trace.push({ stage, event: 'interrupted', code: e.code || 'unknown', navigation: navigations });
+          await save();
+          if (e.code !== 'read-timeout' || !(e.responseStatus >= 200 && e.responseStatus < 300) ||
+              retryUsed || navigations >= SEARCH_NAVIGATIONS || this.paused?.() ||
+              (this.traffic && !(await this.traffic.reserveReadRetry()))) throw e;
+          retryUsed = true;
+          trace.push({ stage, event: 'short-retry', navigation: navigations });
+          await save();
+          this.onStatus('页面响应暂时超时，5–7 秒后重试一次');
+          const sleep = this.traffic?.sleep || wait;
+          await sleep(5000 + Math.floor((this.traffic?.random || Math.random)() * 2001));
+          continue;
+        }
+        apply(response);
+        trace.push({ stage, event: 'read', navigation: navigations,
+          ...(stage.startsWith('Q') ? { query: queries.at(-1).query, cards: queries.at(-1).ids.length } : {}) });
+        await save();
+        if (this.traffic) await this.traffic.readSucceeded();
+        return;
+      }
+    };
+    const readQuery = query => read('Q' + queries.length, async () => {
+      const url = musicSearchUrl(query);
+      await this.navigate(url, options);
+      return this.op('search', { query }, 16000, options);
+    }, response => {
+      const cards = (response.cards || []).slice(0, 60).filter(c => /^\d+$/.test(c?.id || '')).map(searchCard);
+      const ids = [...new Set([...(response.ids || []), ...cards.map(c => c.id)])].filter(id => /^\d+$/.test(id)).slice(0, 60);
+      queries.push({ query, cards, ids, empty: response.empty === true && !ids.length, truncated: !!response.truncated });
+    });
+    const readDetail = id => read('detail', () => this.detail(subjectUrl(id), options), detail => {
+      const prev = items.get(id);
+      const conflict = !!(prev?.groupConflict || detail.groupConflict ||
+        (prev?.source === 'version-summary' && prev.versionGroup !== detail.versionGroup));
+      items.set(id, { ...prev, ...detail, groupConflict: conflict,
+        ...(detail.ratingState === 'missing' && prev?.ratingState === 'exact'
+          ? { ratingState: 'exact', ratingCount: prev.ratingCount } : {}),
+        groupComplete: prev?.groupComplete ?? detail.groupComplete,
+        retrievalTruncated: queries.some(q => q.truncated),
+      });
+    });
+    const readGroup = anchor => {
+      const group = anchor.versionGroup;
+      return read('versions', async () => {
+        await this.navigate(group, options);
+        return this.op('versions', { group, seed: anchor.id }, 9000, options);
+      }, response => {
+        groups.add(group);
+        for (const summary of response.items || []) {
+          const prev = items.get(summary.id);
+          const groupConflict = !!(prev?.groupConflict || (prev?.source === 'detail' && prev.versionGroup !== group));
+          const combined = prev?.source === 'detail' ? { ...summary, ...prev } : summary;
+          items.set(summary.id, {
+            ...combined, groupConflict, groupComplete: !!response.complete,
+            ...(prev?.ratingState === 'missing' && summary.ratingState === 'exact'
+              ? { ratingState: 'exact', ratingCount: summary.ratingCount } : {}),
+          });
+        }
+        if (!response.complete) {
+          items.set(anchor.id, { ...items.get(anchor.id), groupComplete: false, searchUnresolved: true });
+        }
       });
     };
-
-    const candidateIds =
-      Array.isArray(s.cards) && s.cards.length > 1
-        ? rankSearchCards(s.cards, row, s.truncated ? 4 : 6)
-        : s.ids || [];
-
-    for (const id of candidateIds) {
-      if (items.has(id)) continue;
-      const detail = await this.detail(subjectUrl(id));
-      merge(detail);
-      const group = detail.versionGroup;
-      if (!group || groups.has(group)) continue;
-      groups.add(group);
-      await this.navigate(group);
-      const v = await this.op('versions', { group, seed: id });
-      if (!v.complete) continue;
-      for (const summary of v.items) {
-        if (items.has(summary.id)) {
-          const prev = items.get(summary.id);
-          if (prev.versionGroup !== group) {
-            merge({ ...prev, groupComplete: false, groupConflict: true });
-            continue;
-          }
-          merge({ ...summary, ...prev, groupRatingCount: summary.groupRatingCount, groupComplete: true });
-        } else {
-          merge(summary);
+    const q0 = (row.artist + ' ' + row.title).trim();
+    const q1 = alternateQuery(row, aliases);
+    if (!queries.length && navigations < SEARCH_NAVIGATIONS) await readQuery(q0);
+    let result = [];
+    while (true) {
+      const unread = new Map();
+      for (const q of queries) {
+        for (const card of q.cards) {
+          if (!items.has(card.id)) unread.set(card.id, card);
+        }
+        for (const id of q.ids) {
+          if (!unread.has(id) && !items.has(id)) unread.set(id, null);
         }
       }
-      // Summaries can be used for review; the top-rated version must be independently read before auto-selection.
-      const top = [...v.items]
-        .filter(x => Number.isSafeInteger(x.groupRatingCount))
-        .sort((a, b) => b.groupRatingCount - a.groupRatingCount)[0];
-      if (top && items.get(top.id)?.source !== 'detail') {
-        const d = await this.detail(subjectUrl(top.id));
-        if (d.versionGroup === group) merge(d);
-        else merge({ ...d, groupComplete: false, groupConflict: true });
+      const ranked = [...unread].map(([id, card]) => ({ id, card, points: card ? retrievalScore(row, card, aliases) : 0 }))
+        .sort((a, b) => b.points - a.points || (b.card?.ratingCount ?? -1) - (a.card?.ratingCount ?? -1));
+      const observed = [...items.values()];
+      const observedDecision = match(row, observed, aliases);
+      const anchor = observedDecision.candidates.find(c => c.source === 'detail' && c.eligible && c.year === row.year);
+      const suggested = observedDecision.candidates.find(c => c.id === observedDecision.suggestedId);
+      const evidenceAnchor = anchor || suggested;
+      const rivals = evidenceAnchor ? ranked.filter(x => x.card && hasMaterialRival(row, evidenceAnchor, x.card, aliases)) : [];
+      const legacyUnresolved = evidenceAnchor && ranked.some(x => !x.card);
+      result = observed.concat(rivals.map(x => x.card));
+      if (navigations >= SEARCH_NAVIGATIONS) {
+        if (legacyUnresolved) {
+          result = result.map(c => c.id === evidenceAnchor.id ? { ...c, searchUnresolved: true } : c);
+        }
+        break;
       }
+      const groupAnchor = anchor?.versionGroup ? anchor : anchor && observedDecision.candidates.find(c =>
+        c.source === 'detail' && c.eligible && c.versionGroup && hasMaterialRival(row, anchor, c, aliases));
+      if (groupAnchor && !groups.has(groupAnchor.versionGroup) && (rivals.length || legacyUnresolved ||
+          observed.some(c => !c.versionGroup && hasMaterialRival(row, groupAnchor, c, aliases)))) {
+        await readGroup(groupAnchor);
+        continue;
+      }
+      if (rivals.length || observedDecision.detailId) {
+        await readDetail(rivals[0]?.id || observedDecision.detailId);
+        continue;
+      }
+      if (legacyUnresolved) {
+        await readDetail(ranked[0].id);
+        continue;
+      }
+      if (observedDecision.searchState === 'preselected' || observedDecision.searchState === 'suggested' || anchor) break;
+      if (queries.length === 1 && q1 && exactNorm(q0) !== exactNorm(q1) && navigations <= SEARCH_NAVIGATIONS - 2 &&
+          (!ranked.length || navigations >= 3)) {
+        await readQuery(q1);
+        continue;
+      }
+      if (!ranked.length) break;
+      await readDetail(ranked[0].id);
     }
-
-    const result = [...items.values()];
-    if (s.empty === true && (s.ids?.length || 0) === 0) {
-      Object.defineProperty(result, 'explicitEmpty', { value: true });
-    }
+    const final = match(row, result, aliases);
+    trace.push({ stage: 'decision', event: final.searchState, code: final.decisionReasons[0]?.code, navigation: navigations });
+    Object.defineProperties(result, {
+      trace: { value: trace },
+      explicitEmpty: { value: queries.length > 0 && queries.every(q => q.empty) },
+      cacheable: { value: !result.some(c => c.searchUnresolved || c.source === 'search-card') &&
+        !final.detailId },
+    });
     return result;
   }
 
@@ -1356,12 +1564,16 @@ export class BrowserAdapter {
     return this.commit(target, item);
   }
 
-  async reveal(fallbackUrl = null) {
+  async reveal(fallbackUrl = null, { musicOnly = false } = {}) {
     if (this.tab !== null) {
       try {
-        const tab = await chrome.tabs.update(this.tab, { active: true });
-        if (tab?.windowId != null) await chrome.windows?.update?.(tab.windowId, { focused: true }).catch(() => {});
-        return { opened: 'existing-tab', tabId: this.tab };
+        const current = musicOnly ? await chrome.tabs.get(this.tab) : null;
+        const url = current?.pendingUrl || current?.url;
+        if (!musicOnly || !url || /^https:\/\/(?:search|music|sec)\.douban\.com(?:\/|$)/i.test(url)) {
+          const tab = await chrome.tabs.update(this.tab, { active: true });
+          if (tab?.windowId != null) await chrome.windows?.update?.(tab.windowId, { focused: true }).catch(() => {});
+          return { opened: 'existing-tab', tabId: this.tab };
+        }
       } catch {
         this.tab = null;
       }

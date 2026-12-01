@@ -1125,6 +1125,8 @@ kbd {
   transition: background-color var(--dur-fast) ease, border-color var(--dur-fast) ease;
 }
 .candidate:hover { background: var(--row-hover); }
+.candidate.is-suggested { border-inline-start: 3px solid var(--brush-amber-ink); }
+.suggested-action { color: var(--brush-amber-ink); }
 .candidate.is-locked { opacity: 0.78; }
 .candidate.is-locked:hover { background: transparent; }
 .candidate.is-locked .candidate-body,

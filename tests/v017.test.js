@@ -24,9 +24,13 @@ const mockedPage=x=>{const a=new BrowserAdapter();a.navigate=async()=>{};a.op=as
 const repo=(d,legacy={})=>new WorkspaceRepository(d,{blank,normalize:normalizeWorkspace,legacyRead:async()=>legacy});
 const read=async d=>decodeWorkspace((await d.read()).records);
 
-test('hard identity gate applied to every popularity branch (type/edition matrix)',()=>{
- for(const albumType of ['Live','LIVE','现场','現場','演唱会','演唱會','Compilation','精选','EP','Single','视频'])assert.equal(match(row,family({albumType})).selected,null,albumType);
- for(const edition of ['Remaster / CD','重制 / CD','Deluxe / CD','周年 / CD','remix / CD','复刻 / CD'])assert.equal(match(row,family({edition})).selected,null,edition);
+test('incompatible releases cannot win on popularity or veto an otherwise strong original',()=>{
+ for(const albumType of ['Live','LIVE','现场','現場','演唱会','演唱會','Compilation','精选','EP','Single','视频']){
+   const candidates=family({albumType}); assert.equal(match(row,candidates).selected,'2',albumType); assert.equal(match(row,candidates.slice(0,1)).selected,null,albumType);
+ }
+ for(const edition of ['Remaster / CD','重制 / CD','Deluxe / CD','周年 / CD','remix / CD','复刻 / CD']){
+   const candidates=family({edition}); assert.equal(match(row,candidates).selected,'2',edition); assert.equal(match(row,candidates.slice(0,1)).selected,null,edition);
+ }
  assert.equal(match(row,family()).selected,'1');assert.equal(match({...row,edition:'Live'},family({albumType:'Live'})).selected,null);
 });
 test('partial summary cannot silently authorize newly discovered critical version warnings',()=>{

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "豆列工坊 · Doulist Studio",
-  "version": "0.1.8",
+  "version": "0.2.0",
   "description": "本地音乐榜单匹配、审核与可恢复豆列导入",
   "permissions": [
     "storage",

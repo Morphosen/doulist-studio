@@ -1,50 +1,46 @@
-// Popularity is a tie-breaker within a verified release family, not an identity score.
-const RELEASE_QUALIFIER = /\b(?:deluxe|remaster(?:ed)?|anniversary|expanded|reissue|collector'?s edition|vinyl|live|remix|single|ep)\b|豪华|豪華|重制|重製|复刻|復刻|现场|現場|黑胶|黑膠|单曲|單曲/i;
-const PROHIBITED_ALBUM_TYPE = /单曲|單曲|视频|視頻|选集|選集|精选|精選|\b(?:single|ep|compilation|video)\b/i;
+const validCount = n => Number.isSafeInteger(n) && n >= 0;
 
-export function canonicalPick(row, candidates, exactNorm, aliasEqual, aliases = {}) {
-  if (row.parseIssue || row.url || String(row.edition || '').trim() || RELEASE_QUALIFIER.test(row.title)) {
-    return null;
+export function ratingEvidence(candidate) {
+  if (candidate.ratingState === 'low-or-none') return { state: 'low-or-none', count: null };
+  if (candidate.ratingState === 'missing') return { state: 'missing', count: null };
+  const count = candidate.ratingState === 'exact' || !Object.hasOwn(candidate, 'groupRatingCount')
+    ? candidate.ratingCount
+    : candidate.groupRatingCount;
+  return validCount(count) ? { state: 'exact', count } : { state: 'missing', count: null };
+}
+
+// Only called with materially competing candidates in the same preference tier.
+export function canonicalPick(peers, {albumReason = ''} = {}) {
+  const group = peers[0].versionGroup;
+  const sameGroup = !!group && peers.every(c => c.versionGroup === group);
+  if (peers.some(c => c.groupConflict) || (!sameGroup && !albumReason)) {
+    return { code: 'independent-rivals', reason: '存在未确认同组的同层竞争条目，请人工核对' };
   }
-  if (candidates.some(c => c.groupConflict)) return null;
-
-  const titleOK = c => [c.title, ...(c.titleAliases || [])].some(t => exactNorm(t) === exactNorm(row.title));
-  const artistOK = c => [c.artist, ...(c.artistAliases || [])].some(a => aliasEqual(row.artist, a, aliases));
-
-  for (const group of new Set(candidates.map(c => c.versionGroup).filter(Boolean))) {
-    const family = candidates.filter(c => c.versionGroup === group);
-    if (family.length < 2 || family.some(c => !c.groupComplete || !Number.isSafeInteger(c.groupRatingCount) || c.groupRatingCount < 0)) {
-      continue;
-    }
-    // A competing identity outside the site group must not be silently suppressed.
-    if (candidates.some(c => c.versionGroup !== group && c.rankScore >= 70)) continue;
-
-    const sorted = [...family].sort((a, b) => b.groupRatingCount - a.groupRatingCount);
-    const [winner, second] = sorted;
-    const total = sorted.reduce((n, c) => n + c.groupRatingCount, 0);
-
-    if (family.some(c => c.groupConflict || (c.source === 'detail' && c.rankScore < 70))) continue;
-    if (
-      !(winner.eligible || winner.groupEligible) ||
-      winner.source !== 'detail' ||
-      !titleOK(winner) ||
-      !artistOK(winner) ||
-      !winner.albumType ||
-      !winner.edition ||
-      !winner.year ||
-      (row.year && row.year !== winner.year)
-    ) {
-      continue;
-    }
-    if (PROHIBITED_ALBUM_TYPE.test(winner.albumType) || winner.editionWarning) continue;
-    if (winner.groupRatingCount < 100 || winner.groupRatingCount < 5 * second.groupRatingCount || winner.groupRatingCount < 0.75 * total) {
-      continue;
-    }
-
-    return {
-      id: winner.id,
-      reason: `同一版本组：${winner.groupRatingCount} 人评价，次位 ${second.groupRatingCount} 人，占 ${(100 * winner.groupRatingCount / total).toFixed(1)}%`,
-    };
+  if (peers.some(c => c.groupComplete === false)) {
+    return { code: 'incomplete-group', reason: '版本组仍有未核实的竞争条目，请人工核对' };
   }
-  return null;
+  const entries = peers.map(candidate => ({ candidate, ...ratingEvidence(candidate) }));
+  if (entries.some(e => e.state === 'missing')) {
+    return { code: 'rating-missing', reason: '同层版本有评价人数未知，请人工核对' };
+  }
+  const exact = entries.filter(e => e.state === 'exact').sort((a, b) => b.count - a.count);
+  const [winner, second] = exact;
+  if (!winner) return { code: 'ratings-low', reason: '同层版本均暂无足够评分，按已知听过人数展示' };
+  if (second ? winner.count < 100 || winner.count < 2 * second.count : winner.count < 50) {
+    return { code: 'ratings-inconclusive', reason: '同层版本的评价人数优势不足，请人工核对' };
+  }
+  if (winner.candidate.source === 'detail' && entries.some(e =>
+    e.state === 'low-or-none' && e.candidate.source === 'detail' && e.candidate.listenedCount > winner.count
+  )) {
+    return { code: 'rating-lock', reason: '同层暂无评分条目的听过人数更高，请人工核对' };
+  }
+  if (!sameGroup) {
+    const comparison = second ? `次位 ${second.count} 人` : '其余同层条目暂无足够评分';
+    return { candidate: winner.candidate, code: 'album-representative',
+      reason: `${albumReason}。代表条目 ${winner.count} 人评价，${comparison}` };
+  }
+  const reason = second
+    ? `同一版本组同层：${winner.count} 人评价，次位 ${second.count} 人，占已知评价的 ${(100 * winner.count / exact.reduce((n, e) => n + e.count, 0)).toFixed(1)}%`
+    : `同一版本组同层：${winner.count} 人评价，其余条目暂无足够评分`;
+  return { candidate: winner.candidate, code: 'canonical-version', reason };
 }

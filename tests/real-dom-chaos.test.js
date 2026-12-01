@@ -139,11 +139,13 @@ test('real Douban subject 1401853 nested #info without <br> extracts artist, ali
   assert.equal(out.error, undefined);
   assert.equal(out.title, '七里香');
   assert.equal(out.artist, '周杰伦');
+  assert.deepEqual(out.artistCredits, ['周杰伦']);
   assert.deepEqual(out.titleAliases, ['Common Jasmin Orange']);
   assert.equal(out.year, '2004');
   assert.equal(out.albumType, '专辑');
   assert.equal(out.edition, '专辑 / CD');
   assert.equal(out.ratingCount, 182139);
+  assert.equal(out.ratingState, 'exact');
   assert.equal(out.listenedCount, 356764);
   assert.equal(out.listeningCount, 4458);
   assert.equal(out.wishCount, 32178);
@@ -191,8 +193,65 @@ test('real Douban versions page handles parent cover and insufficient-rating lab
   assert.equal(out.items[0].coverUrl, 'https://img9.doubanio.com/view/subject/s/public/s3737076.webp');
   assert.equal(out.items[0].groupRatingCount, 182139);
   assert.equal(out.items[1].groupRatingCount, null);
+  assert.equal(out.items[1].ratingState, 'low-or-none');
 });
 
+test('versions preserve a two-credit date row and a known candidate without vote markup on a partial page', () => {
+  const group = 'https://music.douban.com/albums/100';
+  const entry = (id, text, rating) => makeEl('li', {}, [
+    makeEl('a', {href: subjectUrl(id)}, ['Record']),
+    makeEl('p', {}, [text]),
+    makeEl('div', {}, [rating]),
+  ]);
+  const doc = makeEl('body', {}, [makeEl('div', {id: 'content'}, [
+    makeEl('h1', {}, ['Record 的全部版本']),
+    makeEl('ul', {class: 'article'}, [
+      entry('1', 'John McLaughlin / Mahavishnu Orchestra / 1971 / 专辑 / CD', '100人评价'),
+      entry('2', 'Mahavishnu Orchestra / 2010 / 豪华版', ''),
+      entry('3', 'Unknown date', ''),
+    ]),
+  ])]);
+  const out = runInspect(doc, group, 'versions', {group, seed: '1'});
+  assert.equal(out.complete, false);
+  assert.deepEqual(out.items.map(c => [c.artist, c.year, c.albumType, c.ratingState, c.groupComplete]), [
+    ['John McLaughlin / Mahavishnu Orchestra', '1971', '专辑', 'exact', false],
+    ['Mahavishnu Orchestra', '2010', '豪华版', 'missing', false],
+  ]);
+});
+
+test('search-card metadata prefers the artist abstract over a preceding rating label', () => {
+  const title = 'Mr. Morale & The Big Steppers';
+  const candidates = [['35874188', 10403], ['35900154', 33]];
+  const doc = makeEl('body', {}, [makeEl('div', {id: 'root'}, candidates.map(([id, votes]) =>
+    makeEl('div', {class: 'item-root'}, [
+      makeEl('div', {class: 'title'}, [makeEl('a', {href: subjectUrl(id)}, [title])]),
+      makeEl('span', {class: 'pl'}, [votes + '人评价']),
+      makeEl('div', {class: 'meta abstract'}, ['Kendrick Lamar / 2022-05-13 / 专辑 / 数字(Digital)']),
+    ])))]);
+  const out = runInspect(doc, 'https://search.douban.com/music/subject_search', 'search', {});
+  assert.deepEqual(out.cards.map(c => [c.id, c.meta, c.ratingCount]), candidates.map(([id, votes]) =>
+    [id, 'Kendrick Lamar / 2022-05-13 / 专辑 / 数字(Digital)', votes]));
+});
+
+test('native detail credits keep separate artists and leave a missing vote count unknown', () => {
+  const doc = makeEl('body', {}, [makeEl('div', {id: 'content'}, [
+    makeEl('h1', {}, ['The Inner Mounting Flame']),
+    makeEl('div', {id: 'info'}, [
+      makeEl('span', {class: 'pl'}, ['表演者:']),
+      makeEl('a', {href: 'https://music.douban.com/search?q=john'}, ['John McLaughlin']),
+      ' / ',
+      makeEl('a', {href: 'https://music.douban.com/search?q=band'}, ['Mahavishnu Orchestra']),
+      makeEl('br'),
+      makeEl('span', {class: 'pl'}, ['发行时间: 1971']),
+      makeEl('span', {class: 'pl'}, ['专辑类型: 专辑']),
+    ]),
+  ])]);
+  const out = runInspect(doc, subjectUrl('1526455'), 'detail', {id: '1526455'});
+  assert.deepEqual(out.artistCredits, ['John McLaughlin', 'Mahavishnu Orchestra']);
+  assert.equal(out.artist, 'John McLaughlin / Mahavishnu Orchestra');
+  assert.equal(out.ratingState, 'missing');
+  assert.equal(out.ratingCount, null);
+});
 test('sanitized diagnostics capture structure context without leaking user IDs', async () => {
   const doc = makeEl('body', {}, [
     makeEl('div', {id: 'db-global-nav'}, [
@@ -223,6 +282,42 @@ test('sanitized diagnostics capture structure context without leaking user IDs',
     assert.equal(adapter.lastDiagnostic.op, 'detail');
     assert.equal(adapter.lastDiagnostic.code, 'structure');
   } finally { globalThis.chrome = original; }
+});
+
+test('detail extracts the complete numbered track sequence and validates the full release date', () => {
+  const inspect = (date, numbers, extra = []) => {
+    const doc = makeEl('body', {}, [makeEl('div', {id: 'content'}, [
+      makeEl('h1', {}, ['Record']),
+      makeEl('div', {id: 'info'}, [
+        makeEl('span', {class: 'pl'}, ['表演者: Band']),
+        makeEl('span', {class: 'pl'}, ['发行时间: ' + date]),
+        makeEl('span', {class: 'pl'}, ['专辑类型: 专辑']),
+      ]),
+      makeEl('div', {class: 'track-list'}, [
+        makeEl('ul', {class: 'track-items'}, [
+          makeEl('li', {'data-track-order': ''}, ['Disc 1: Album']),
+          makeEl('li', {'data-track-order': ''}, ['SIDE A']),
+          ...numbers.map((number, i) => makeEl('li', {'data-track-order': number}, ['Track ' + (i + 1)])),
+        ]),
+        ...extra,
+      ]),
+    ])]);
+    return runInspect(doc, subjectUrl('8'), 'detail', {id: '8'});
+  };
+  const full = inspect('2022-5-13', ['1.', '2.', '3.']);
+  assert.equal(full.releaseDate, '2022-05-13');
+  assert.equal(full.year, '2022');
+  assert.deepEqual(full.trackTitles, ['Track 1', 'Track 2', 'Track 3']);
+  assert.equal(full.trackListState, 'complete');
+  assert.equal(inspect('2022', ['1.']).releaseDate, '');
+  assert.equal(inspect('2022-02-30', ['1.']).releaseDate, '');
+  assert.equal(inspect('2022-05-13', ['1.', '3.']).trackTitles, null);
+  assert.equal(inspect('2022-05-13', ['1.', '2.'], [
+    makeEl('button', {}, ['显示全部']),
+  ]).trackTitles, null);
+  assert.equal(inspect('2022-05-13', ['1.', '2.'], [
+    makeEl('ul', {class: 'track-items'}, [makeEl('li', {'data-track-order': '3.'}, ['Extra'])]),
+  ]).trackTitles, null);
 });
 
 test('repository compactHistory respects 24h grace, active epoch, and unresolved archive guards', async () => {

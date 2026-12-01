@@ -5,7 +5,7 @@ const markup=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
 class Node {constructor(tag='div'){this.tagName=tag.toUpperCase();this.children=[];this.events={};this.value='';this.textContent='';this.disabled=false;}append(...a){this.children.push(...a);}replaceChildren(...a){this.children=a;}setAttribute(){}addEventListener(k,fn){this.events[k]=fn;}click(){return this.onclick?.()??this.events.click?.({target:this});}}
 function all(e){return [e,...e.children.flatMap(x=>x instanceof Node?all(x):[])];}
 test('actual app.js event wiring: live 2-item parse, search, strict reverse, repair, resume (mock site + JS harness)',async()=>{
- const {BrowserAdapter}=await import('../src/site.js'),{TrafficGate}=await import('../src/traffic.js'),{subjectUrl}=await import('../src/core.js');
+ const {BrowserAdapter}=await import('../src/site.js'),{TrafficGate}=await import('../src/traffic.js'),{subjectUrl,musicSearchUrl}=await import('../src/core.js');
  const nodes=new Map([...markup.matchAll(/id="([^"]+)"/g)].map(x=>[x[1],new Node()]));const get=id=>{assert.ok(nodes.has(id),'missing HTML ID '+id);return nodes.get(id);};
  const {factory}=idbDouble();const db=await openDriver(factory);let disk=null;const refresh=async()=>disk=decodeWorkspace((await db.read()).records);
  let members=[];
@@ -14,7 +14,9 @@ test('actual app.js event wiring: live 2-item parse, search, strict reverse, rep
   'Diamond Jubilee':fixture[0].candidates.filter(c=>c.id===fixture[0].expected).map(c=>({...c,source:'detail',albumType:'专辑'})),
   'BRAT':fixture[1].candidates.filter(c=>[fixture[1].expected,alt].includes(c.id)).map(c=>({...c,source:'detail',albumType:'专辑'})),
  };
- const original={navigate:BrowserAdapter.prototype.navigate,inspect:BrowserAdapter.prototype.inspect,before:TrafficGate.prototype.before};
+ const original={navigate:BrowserAdapter.prototype.navigate,inspect:BrowserAdapter.prototype.inspect,reveal:BrowserAdapter.prototype.reveal,before:TrafficGate.prototype.before};
+ const revealed=[];
+ BrowserAdapter.prototype.reveal=async (url, options)=>{revealed.push({url,options});return {opened:'new-tab'};};
  BrowserAdapter.prototype.navigate=async function(u){this._navUrl=u;};
  TrafficGate.prototype.before=async()=>{};
  BrowserAdapter.prototype.inspect=async function(op,args){
@@ -40,10 +42,18 @@ test('actual app.js event wiring: live 2-item parse, search, strict reverse, rep
   get('text').value='1. Cindy Lee — Diamond Jubilee (2024)\n2. Charli XCX — BRAT (2024)';
   get('target').value='42';
   await get('parse').click();
+  assert.equal(get('reveal').textContent,'查看豆瓣音乐页');
+  await get('reveal').click();
+  assert.deepEqual(revealed.at(-1),{url:musicSearchUrl('Cindy Lee Diamond Jubilee'),options:{musicOnly:true}});
   await get('search').click();
   await refresh();
   assert.equal(disk.rows.filter(r=>r.selected).length,2);
+  await get('reveal').click();
+  assert.deepEqual(revealed.at(-1),{url:subjectUrl(fixture[0].expected),options:{musicOnly:true}});
   await get('plan').click();
+  assert.equal(get('reveal').textContent,'查看执行用豆瓣页');
+  await get('reveal').click();
+  assert.deepEqual(revealed.at(-1),{url:'https://www.douban.com/doulist/42/',options:{musicOnly:false}});
   await refresh();
   assert.equal(disk.job.items[0].rank,'2');
   assert.equal(disk.job.items[0].note,'#2');
@@ -73,7 +83,7 @@ test('actual app.js event wiring: live 2-item parse, search, strict reverse, rep
   await refresh();
   assert.equal(disk.job.audit.orderOK,true);
   assert.ok(members.includes(alt));
- }finally{BrowserAdapter.prototype.navigate=original.navigate;BrowserAdapter.prototype.inspect=original.inspect;TrafficGate.prototype.before=original.before;Object.assign(globalThis,old);if(nav)Object.defineProperty(globalThis,'navigator',nav);else delete globalThis.navigator;}
+ }finally{BrowserAdapter.prototype.navigate=original.navigate;BrowserAdapter.prototype.inspect=original.inspect;BrowserAdapter.prototype.reveal=original.reveal;TrafficGate.prototype.before=original.before;Object.assign(globalThis,old);if(nav)Object.defineProperty(globalThis,'navigator',nav);else delete globalThis.navigator;}
 });
 
 test('actual app.js live preflight and one-item pilot, no consent on resume (mock site + JS harness)',async()=>{
